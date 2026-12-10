@@ -66,7 +66,7 @@ func Run(ctx context.Context, c *kube.TypedClient, req Request) (Result, error) 
 		Status:        VerificationBlocked,
 	}
 	if strings.TrimSpace(req.ProbeImage) == "" {
-		req.ProbeImage = os.Getenv("FIXORA_SHADOW_PROBE_IMAGE")
+		req.ProbeImage = configuredProbeImage()
 	}
 	if err := validateProbeImage(req.ProbeImage); err != nil {
 		result.Isolation = &IsolationReport{Status: string(VerificationBlocked), Summary: err.Error()}

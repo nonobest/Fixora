@@ -124,6 +124,7 @@ type options struct {
 	sourcePatch                                                             bool
 	startupBaseline                                                         string
 	shadowVerify                                                            bool
+	shadowDeclined                                                          bool
 	shadowTimeout                                                           time.Duration
 	rolloutTimeout                                                          time.Duration
 	shadowRetries                                                           int

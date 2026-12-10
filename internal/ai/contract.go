@@ -3,6 +3,7 @@ package ai
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -35,18 +36,25 @@ func remediationSchema() map[string]any {
 func ValidateAIResult(content []byte) (*analyzer.AIResult, error) {
 	content = []byte(stripJSONFence(strings.TrimSpace(string(content))))
 	if len(bytes.TrimSpace(content)) == 0 {
-		return nil, &ProviderError{Kind: ErrorContract}
+		return nil, contractError("empty model output")
 	}
 
 	decoder := json.NewDecoder(bytes.NewReader(content))
 	decoder.DisallowUnknownFields()
 	var result analyzer.AIResult
 	if err := decoder.Decode(&result); err != nil {
-		return nil, &ProviderError{Kind: ErrorContract}
+		var typeError *json.UnmarshalTypeError
+		if strings.Contains(err.Error(), "unknown field") {
+			return nil, contractError("JSON contained an unsupported field")
+		}
+		if errors.As(err, &typeError) {
+			return nil, contractError("JSON field had an unexpected type")
+		}
+		return nil, contractError("output was not valid JSON")
 	}
 	var trailing any
 	if err := decoder.Decode(&trailing); err != io.EOF {
-		return nil, &ProviderError{Kind: ErrorContract}
+		return nil, contractError("JSON had trailing content")
 	}
 
 	contract := defaultOutputContract
@@ -60,19 +68,23 @@ func ValidateAIResult(content []byte) (*analyzer.AIResult, error) {
 	}
 	for _, field := range contract.RequiredFields {
 		if strings.TrimSpace(values[field]) == "" {
-			return nil, &ProviderError{Kind: ErrorContract}
+			return nil, contractError("required explanation field was empty: " + field)
 		}
 	}
 	if result.Confidence < 0 || result.Confidence > 100 {
-		return nil, &ProviderError{Kind: ErrorContract}
+		return nil, contractError("confidence was outside 0–100")
 	}
 	if strings.TrimSpace(result.PatchYAML) != "" {
 		var patch map[string]any
 		if err := yaml.Unmarshal([]byte(result.PatchYAML), &patch); err != nil || len(patch) == 0 {
-			return nil, &ProviderError{Kind: ErrorContract}
+			return nil, contractError("patchYAML was not a valid Kubernetes document")
 		}
 	}
 	return &result, nil
+}
+
+func contractError(reason string) *ProviderError {
+	return &ProviderError{Kind: ErrorContract, Reason: reason}
 }
 
 func stripJSONFence(content string) string {

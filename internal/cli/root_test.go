@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -141,13 +142,18 @@ func TestAIDoctorLiveChecksConfiguredProvider(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests++
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"choices":[{"finish_reason":"stop","message":{"content":"{\"summary\":\"probe ok\",\"rootCause\":\"synthetic\",\"recommendedFix\":\"none\"}"}}]}`))
+		content := `{"summary":"probe ok","rootCause":"synthetic","recommendedFix":"none"}`
+		if requests > 1 {
+			content = `{"ok":true}`
+		}
+		response, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]string{"content": content}}}})
+		_, _ = w.Write(response)
 	}))
 	defer server.Close()
 	setAIDoctorConfig(t, server.URL)
 	var stdout, stderr bytes.Buffer
 	code := Execute([]string{"ai", "doctor", "--live"}, &stdout, &stderr)
-	if code != 0 || requests != 1 || !strings.Contains(stdout.String(), `"status": "ok"`) {
+	if code != 0 || requests != 2 || !strings.Contains(stdout.String(), `"status": "ok"`) {
 		t.Fatalf("code=%d requests=%d stdout=%q stderr=%q", code, requests, stdout.String(), stderr.String())
 	}
 }
@@ -343,7 +349,19 @@ func TestQuickPRDeliveryOpensReviewRequest(t *testing.T) {
 	if err := os.Mkdir(binDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(binDir, "gh"), []byte("#!/bin/sh\nprintf 'https://example.test/pr/1\\n'\n"), 0o700); err != nil {
+	ghScript := "#!/bin/sh\ncase \" $* \" in *\" --method POST \"*) printf '%s\\n' '{\"html_url\":\"https://github.com/fixora/test/pull/1\"}' ;; *) printf '%s\\n' '{\"default_branch\":\"main\"}' ;; esac\n"
+	if err := os.WriteFile(filepath.Join(binDir, "gh"), []byte(ghScript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitWrapper := "#!/bin/sh\n" +
+		"if [ \"$1\" = remote ] && [ \"$2\" = get-url ]; then echo https://github.com/fixora/test.git; exit 0; fi\n" +
+		"if [ \"$1\" = push ]; then unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; fi\n" +
+		"exec " + gitPath + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(binDir, "git"), []byte(gitWrapper), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -353,7 +371,7 @@ func TestQuickPRDeliveryOpensReviewRequest(t *testing.T) {
 	if code := runGuidedFix(context.Background(), &stdout, &stderr, opts, kube.Kubectl{}, analyzer.Finding{ResourceKind: "Deployment", ResourceName: "api", Namespace: "prod"}, plan, "deployment/api"); code != 0 {
 		t.Fatalf("quick PR exit %d: %s", code, stderr.String())
 	}
-	if !strings.Contains(stdout.String(), "Outcome: PR opened at https://example.test/pr/1") {
+	if !strings.Contains(stdout.String(), "Outcome: PR opened at https://github.com/fixora/test/pull/1") {
 		t.Fatalf("quick PR did not open a request: %s", stdout.String())
 	}
 }

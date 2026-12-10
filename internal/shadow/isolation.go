@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/netip"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -24,6 +25,17 @@ import (
 )
 
 var pinnedImageDigest = regexp.MustCompile(`^.+@sha256:[0-9a-f]{64}$`)
+
+// releaseProbeImage is set by release builds after the probe image is
+// published. Source builds can supply FIXORA_SHADOW_PROBE_IMAGE instead.
+var releaseProbeImage string
+
+func configuredProbeImage() string {
+	if image := strings.TrimSpace(os.Getenv("FIXORA_SHADOW_PROBE_IMAGE")); image != "" {
+		return image
+	}
+	return strings.TrimSpace(releaseProbeImage)
+}
 
 func validateProbeImage(image string) error {
 	image = strings.TrimSpace(image)

@@ -1,6 +1,7 @@
 BINARY := kubectl-fixora
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
-LDFLAGS := -s -w -X github.com/fixora/kubectl-fixora/internal/version.Version=$(VERSION)
+SHADOW_PROBE_IMAGE ?=
+LDFLAGS := -s -w -X github.com/fixora/kubectl-fixora/internal/version.Version=$(VERSION) -X github.com/fixora/kubectl-fixora/internal/shadow.releaseProbeImage=$(SHADOW_PROBE_IMAGE)
 
 .PHONY: build test test-coverage lint install clean release e2e-kind
 

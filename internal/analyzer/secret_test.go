@@ -71,7 +71,7 @@ func TestSecretAnalyzerReturnsPodListError(t *testing.T) {
 		itemErrs: map[string]error{"pods": fmt.Errorf("pods forbidden")},
 	}, Options{Namespace: "prod"})
 	a := New(fakeReader{}, Options{Namespace: "prod", CheckSecretKeys: true})
-	if _, err := a.analyzeSecrets(ctx); err == nil || !strings.Contains(err.Error(), "pods forbidden") {
+	if _, err := a.analyzeSecrets(ctx); err == nil || !strings.Contains(err.Error(), "pods") || !strings.Contains(err.Error(), "coverage is incomplete") {
 		t.Fatalf("expected pod list error to be returned, got %v", err)
 	}
 }
@@ -217,12 +217,16 @@ func TestSecretAnalyzerWrongPullSecretType(t *testing.T) {
 func TestSecretAnalyzerValidPullSecretNoFinding(t *testing.T) {
 	for _, secretType := range []string{"kubernetes.io/dockerconfigjson", "kubernetes.io/dockercfg"} {
 		t.Run(secretType, func(t *testing.T) {
+			key := ".dockerconfigjson"
+			if secretType == "kubernetes.io/dockercfg" {
+				key = ".dockercfg"
+			}
 			ctx := scanContextWithItems(map[string][]map[string]any{
 				"secrets": {
 					{
 						"metadata": map[string]any{"namespace": "prod", "name": "registry-creds"},
 						"type":     secretType,
-						"data":     map[string]any{".dockerconfigjson": base64.StdEncoding.EncodeToString([]byte(`{"auths":{}}`))},
+						"data":     map[string]any{key: base64.StdEncoding.EncodeToString([]byte(`{"auths":{}}`))},
 					},
 				},
 				"pods": {

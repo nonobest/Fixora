@@ -232,7 +232,18 @@ func TestOLMAnalyzerImportsK8sGPTOperatorChecks(t *testing.T) {
 }
 
 func scanContextWithItems(items map[string][]map[string]any) *ScanContext {
-	return NewScanContext(context.Background(), fakeReader{items: items}, Options{Namespace: "prod"})
+	if items == nil {
+		items = map[string][]map[string]any{}
+	}
+	// Secret reference checks inspect the namespace's ServiceAccounts even when
+	// a fixture only cares about another resource kind.
+	if _, ok := items["serviceaccounts"]; !ok {
+		items["serviceaccounts"] = []map[string]any{}
+	}
+	return NewScanContext(context.Background(), fakeReader{
+		items:  items,
+		owners: map[string]map[string]any{"serviceaccount/default": {"metadata": map[string]any{"name": "default", "namespace": "prod"}}},
+	}, Options{Namespace: "prod"})
 }
 
 func configMapFixture(namespace, name string, data, binaryData, labels, annotations map[string]any) map[string]any {

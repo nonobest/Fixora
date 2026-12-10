@@ -57,7 +57,7 @@ func ConfirmShadowDeploy(diff string, in io.Reader, out io.Writer) bool {
 	if strings.TrimSpace(diff) != "" {
 		fmt.Fprintln(out, diff)
 	}
-	fmt.Fprint(out, "\nDeploy shadow clone? [Y/n]: ")
+	fmt.Fprint(out, "\nRun isolated shadow verification? This creates temporary test pods and uses Fixora's probe to check NetworkPolicy isolation. [Y/n]: ")
 	reader := bufio.NewReader(in)
 	response, err := reader.ReadString('\n')
 	if err != nil {

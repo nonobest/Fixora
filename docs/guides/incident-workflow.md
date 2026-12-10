@@ -45,7 +45,15 @@ Fixora also keeps a small local history for the same cluster and workload. After
 
 ## Interactive or scripted
 
-Run `fix` without a resource for a guided terminal flow in v0.8.0. For scripts, name the target and provide explicit values; inspect structured output and require your own approval before a write. Bare `kubectl fixora` opens the older dashboard in v0.8.0; the new no-argument chooser is **Upcoming** on [the development branch](https://github.com/baka126/fixora-cli/tree/codex/production-hardening).
+For a guided fix, run one command with the workload and namespace. Fixora uses AI when configured, then asks whether to run isolated shadow verification. The shadow check creates temporary test pods and uses Fixora's probe to verify NetworkPolicy isolation. If skipped, Fixora saves an unverified patch for review; cluster delivery remains unavailable until verification passes.
+
+**Effect:** Reads workload evidence and may send redacted evidence to the configured AI provider. The command prompts before shadow verification and delivery; declining shadow verification leaves a review-only patch.
+
+```bash
+kubectl fixora fix deployment/api -n prod
+```
+
+For scripts, use `--preview` or `-o json`, and explicitly select verification and delivery behavior. Bare `kubectl fixora` opens the interactive command chooser.
 
 ## Try a disposable demo
 
