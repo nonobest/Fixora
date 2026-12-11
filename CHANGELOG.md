@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.3] - 2026-12-11
+
+### Fixed
+- Use a valid default DNS policy for IP-only shadow isolation Pods so Kubernetes accepts the witness and probe Pods.
+
 ## [Unreleased]
 
 ### Added
@@ -15,7 +20,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Infer database endpoint ConfigMap references from an explicit workload source annotation after checking current failure, ownership, command consumption, and ready Service endpoints.
 
 ### Fixed
-- Use a valid default DNS policy for IP-only shadow isolation Pods so Kubernetes accepts the witness and probe Pods.
 - Evaluate AI repair proposals even when a deterministic candidate exists; validate their actual change fields independently of the initial symptom or known patch templates.
 - Preserve model confidence and require shadow verification for AI-generated cluster repairs, including quick mode. Keep rejected alternatives from replacing a usable deterministic repair.
 - Explain proven probe endpoint failures without AI while declining ambiguous historical event attribution.
