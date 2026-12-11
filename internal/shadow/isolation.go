@@ -325,6 +325,8 @@ func isolationPod(namespace, role, session, image string, args []string, ports [
 	trueValue := true
 	user := int64(65532)
 	deadline := int64(25)
+	// The probe uses literal Pod IPs and never performs DNS lookups. DNSDefault
+	// keeps the Pod spec valid without adding a dependency on cluster DNS.
 	return &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "fixora-" + role + "-" + strings.ReplaceAll(session[:8], "-", ""),
@@ -336,7 +338,7 @@ func isolationPod(namespace, role, session, image string, args []string, ports [
 			ActiveDeadlineSeconds:        &deadline,
 			AutomountServiceAccountToken: &falseValue,
 			EnableServiceLinks:           &falseValue,
-			DNSPolicy:                    corev1.DNSNone,
+			DNSPolicy:                    corev1.DNSDefault,
 			Containers: []corev1.Container{{
 				Name: "probe", Image: image, ImagePullPolicy: corev1.PullIfNotPresent, Args: args, Ports: ports,
 				SecurityContext: &corev1.SecurityContext{RunAsNonRoot: &trueValue, RunAsUser: &user, AllowPrivilegeEscalation: &falseValue, ReadOnlyRootFilesystem: &trueValue, Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}}, SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}},
