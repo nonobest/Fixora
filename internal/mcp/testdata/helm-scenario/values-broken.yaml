@@ -1,0 +1,6 @@
+image:
+  repository: nginx
+  tag: "1.27"
+readiness:
+  path: /
+  port: 8081

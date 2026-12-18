@@ -1,3 +1,11 @@
+---
+layout: default
+title: AI-assisted remediation results
+description: Historical validation results for AI-assisted workload repair.
+permalink: /testing/ai-remediation-results/
+section: testing
+---
+
 # AI-assisted remediation results — 2026-10-03
 
 This follow-up validates Fixora's AI-assisted flow separately from the eight deterministic demo recoveries. Original workloads remain in `fixora-demo`; temporary failure variants use `fixora-ai-tests` on EKS `fixora-test`, us-east-1.

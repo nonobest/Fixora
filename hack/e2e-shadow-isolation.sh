@@ -14,9 +14,9 @@ created_registry=false
 need() {
   command -v "$1" >/dev/null || { echo "$1 is required" >&2; exit 1; }
 }
-for tool in docker kind kubectl go rg; do need "$tool"; done
+for tool in docker kind kubectl go; do need "$tool"; done
 
-if kind get clusters | rg -qx "$cluster"; then
+if kind get clusters | grep -Fqx "$cluster"; then
   echo "Refusing to reuse existing kind cluster $cluster" >&2
   exit 1
 fi

@@ -455,15 +455,25 @@ func runAskWithFindings(ctx context.Context, stdout, stderr io.Writer, opts opti
 	}
 	candidateFindings := make([]analyzer.Finding, 0, len(findings))
 	seenCandidateIDs := make(map[string]bool, len(findings))
+	duplicateCandidateID := false
 	for _, finding := range findings {
-		if strings.TrimSpace(finding.ID) == "" || strings.TrimSpace(finding.Namespace) == "" || strings.TrimSpace(finding.ResourceKind) == "" || strings.TrimSpace(finding.ResourceName) == "" || strings.TrimSpace(finding.Status) == "" || seenCandidateIDs[finding.ID] {
+		id := strings.TrimSpace(finding.ID)
+		if id != "" && seenCandidateIDs[id] {
+			duplicateCandidateID = true
 			continue
 		}
-		seenCandidateIDs[finding.ID] = true
+		if id == "" || strings.TrimSpace(finding.Namespace) == "" || strings.TrimSpace(finding.ResourceKind) == "" || strings.TrimSpace(finding.ResourceName) == "" || strings.TrimSpace(finding.Status) == "" {
+			continue
+		}
+		seenCandidateIDs[id] = true
 		candidateFindings = append(candidateFindings, finding)
 	}
+	if duplicateCandidateID {
+		fmt.Fprintln(stderr, "error: analyzer results contain duplicate finding IDs; no AI request was made")
+		return 1
+	}
 	if len(candidateFindings) < len(findings) {
-		fmt.Fprintf(stderr, "warning: skipped %d analyzer result(s) with incomplete or duplicate resource identity; they were not sent to AI\n", len(findings)-len(candidateFindings))
+		fmt.Fprintf(stderr, "warning: skipped %d analyzer result(s) with incomplete resource identity; they were not sent to AI\n", len(findings)-len(candidateFindings))
 	}
 	if len(candidateFindings) == 0 {
 		if len(scopeFallback) > 0 && scopeFallback[0] != nil {
@@ -1261,7 +1271,7 @@ func runAskSessionRecovered(ctx context.Context, stdout, stderr io.Writer, opts 
 }
 
 func deterministicAskResponse(finding analyzer.Finding, evidence []ai.IncidentEvidence) ai.IncidentTurnResponse {
-	answer := "AI is unavailable. Current analyzer finding: " + analyzer.RedactFindingForAI(finding).Summary
+	answer := "AI unavailable. Current analyzer finding: " + analyzer.RedactFindingForAI(finding).Summary
 	response := ai.IncidentTurnResponse{Answer: answer, Observed: []ai.IncidentClaim{}, LikelyCause: ai.IncidentClaim{EvidenceIDs: []string{}}, Unknowns: []string{"This deterministic finding summary is not a complete root-cause assessment."}, FollowUp: ""}
 	if len(evidence) > 0 {
 		response.Observed = []ai.IncidentClaim{{Text: analyzer.RedactFindingForAI(finding).Summary, EvidenceIDs: []string{evidence[0].ID}}}
@@ -1337,6 +1347,9 @@ func writeAskConversation(stdout io.Writer, opts options, request string, sessio
 	writeAskAnswer(stdout, opts, fmt.Sprintf("Fixora · %s/%s (%s)", target.ResourceKind, target.ResourceName, target.Namespace), response.Answer)
 	if !opts.proof {
 		writeAskVisibleEvidence(stdout, opts, response.Observed)
+		writeAskCompactEvidenceRefs(stdout, response, refs)
+		writeAskCompactUnknowns(stdout, response.Unknowns)
+		fmt.Fprintln(stdout, "Use --proof to show complete evidence and response details.")
 	}
 	if opts.proof {
 		writeAskToolResults(stdout, toolResults)
@@ -1351,7 +1364,7 @@ func writeAskConversation(stdout io.Writer, opts options, request string, sessio
 			fmt.Fprintf(stdout, "Unknown: %s\n", unknown)
 		}
 		for _, ref := range askEvidenceRefsForDisplay(response, refs, len(refs)) {
-			fmt.Fprintf(stdout, "Source %s: %s · %s · %s\n", ref.ID, ref.Resource, ref.Signal, ref.At.Format(time.RFC3339))
+			fmt.Fprintf(stdout, "Evidence %s: %s · %s · %s\n", ref.ID, ref.Resource, ref.Signal, ref.At.Format(time.RFC3339))
 		}
 	} else if len(report.Coverage) > 0 {
 		fmt.Fprintln(stdout, "Note: Some checks were unavailable; results may be incomplete.")
@@ -1385,6 +1398,46 @@ func writeAskVisibleEvidence(stdout io.Writer, opts options, claims []ai.Inciden
 	}
 	if list.Len() > 0 {
 		writeAskFormattedText(stdout, list.String(), askColorEnabled(opts))
+	}
+	if remaining := len(uniqueAskClaims(claims)) - shown; remaining > 0 {
+		fmt.Fprintf(stdout, "%d additional observations. Use --proof for details.\n", remaining)
+	}
+}
+
+func uniqueAskClaims(claims []ai.IncidentClaim) []ai.IncidentClaim {
+	unique := make([]ai.IncidentClaim, 0, len(claims))
+	seen := make(map[string]bool, len(claims))
+	for _, claim := range claims {
+		text := strings.TrimSpace(claim.Text)
+		if text == "" || seen[text] {
+			continue
+		}
+		seen[text] = true
+		unique = append(unique, claim)
+	}
+	return unique
+}
+
+func writeAskCompactEvidenceRefs(stdout io.Writer, response ai.IncidentTurnResponse, refs []asksession.EvidenceRef) {
+	visible := askEvidenceRefsForDisplay(response, refs, 5)
+	for _, ref := range visible {
+		fmt.Fprintf(stdout, "Evidence %s: %s · %s · %s\n", ref.ID, ref.Resource, ref.Signal, ref.At.Format(time.RFC3339))
+	}
+	if remaining := len(refs) - len(visible); remaining > 0 {
+		fmt.Fprintf(stdout, "%d additional evidence references. Use --proof for details.\n", remaining)
+	}
+}
+
+func writeAskCompactUnknowns(stdout io.Writer, unknowns []string) {
+	const limit = 3
+	for i, unknown := range unknowns {
+		if i == limit {
+			break
+		}
+		fmt.Fprintf(stdout, "Unknown: %s\n", unknown)
+	}
+	if remaining := len(unknowns) - limit; remaining > 0 {
+		fmt.Fprintf(stdout, "%d additional unknowns. Use --proof for details.\n", remaining)
 	}
 }
 

@@ -37,7 +37,7 @@ func TestDemoHelmSourcePreviewShadowAndWrite(t *testing.T) {
 		t.Skip("Helm CLI is required for the demo chart workflow test")
 	}
 	root := t.TempDir()
-	source := filepath.Join("..", "..", "fixora-demo", "helm-scenario")
+	source := filepath.Join("testdata", "helm-scenario")
 	if err := copyDirectory(source, filepath.Join(root, "helm-scenario")); err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestDemoHelmSourcePreviewShadowAndWrite(t *testing.T) {
 		t.Fatalf("preview Helm fix: %v", err)
 	}
 	preview := previewAny.(map[string]any)
-	if preview["status"] != "source-validated" || !strings.Contains(preview["valuesDiff"].(string), "/readiness/port") {
+	if preview["status"] != "source-validated" || !strings.Contains(preview["valuesDiff"].(string), "port: 8080") {
 		t.Fatalf("unexpected Helm preview: %#v", preview)
 	}
 	id := preview["previewID"].(string)

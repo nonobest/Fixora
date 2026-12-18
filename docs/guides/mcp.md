@@ -10,6 +10,8 @@ section: guides
 
 Fixora runs a local MCP stdio server for assistants. The assistant inherits the Kubernetes access of the local process and the selected kubeconfig context. Use a dedicated least-privilege service account for routine investigation.
 
+**Effect:** Starts a local MCP server that reads cluster state through the configured Kubernetes identity. It does not change cluster resources.
+
 ```bash
 kubectl-fixora serve --mcp -n prod --context my-cluster
 ```
@@ -17,6 +19,8 @@ kubectl-fixora serve --mcp -n prod --context my-cluster
 By default, `serve --mcp` scans all namespaces and exposes Fixora's guarded MCP toolset: investigation, resource/log/event reads, shared workload repair planning and preview, shadow verification, verified sandbox inspection, guarded apply, and post-fix verification. Use `-n NAMESPACE` to limit the server to one namespace, or `--mcp-read-only` to expose only investigation and read tools. Pull/merge request creation remains opt-in because it requires an explicit local repository via `--mcp-pr-repo`.
 
 Targeted workload tools still accept a `namespace` argument; a server started with `-n` rejects requests outside that scope.
+
+**Effect:** Starts the MCP server with access scoped to all namespaces in the selected cluster. It does not change cluster resources by itself.
 
 ```bash
 kubectl-fixora serve --mcp -A --context my-cluster
@@ -43,6 +47,8 @@ Use the default `list-namespaces` tool or `list-resources` with `type=namespaces
 ## Applying a repair
 
 The `apply-fix`, `shadow-verify`, `open-sandbox`, and `close-sandbox` tools are available by default. To expose only read-only tools:
+
+**Effect:** Starts a read-only MCP server scoped to the selected namespace. Its investigation tools read cluster state, while write-capable tools are not exposed.
 
 ```bash
 kubectl-fixora serve --mcp --mcp-read-only -n payments --context my-cluster
@@ -127,6 +133,8 @@ can be shown as review-only proposals. The optional AI summary receives
 redacted evidence. The comparison never changes the cluster or source files.
 
 The same comparison is available from the CLI
+
+**Effect:** Reads the workload, Helm release values, and selected chart sources, then prints a review-only comparison. It does not write chart files or change the cluster.
 
 ```bash
 kubectl fixora helm compare deployment/api -n payments

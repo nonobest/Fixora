@@ -1,3 +1,11 @@
+---
+layout: default
+title: EKS demo repair results
+description: Historical live EKS results for the Fixora demo workloads.
+permalink: /testing/eks-demo-results/
+section: testing
+---
+
 # EKS demo repair results — 2026-10-03
 
 Cluster: `fixora-test`, region: `us-east-1`, namespace: `fixora-demo`.

@@ -1,3 +1,11 @@
+---
+layout: default
+title: Live acceptance checkpoint
+description: Historical live cluster acceptance checkpoint for Fixora.
+permalink: /testing/live-acceptance-2026-11-07/
+section: testing
+---
+
 # Live acceptance checkpoint — 2026-11-07
 
 This checkpoint records live validation of the merged Fixora main snapshot
