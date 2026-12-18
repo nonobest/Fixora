@@ -1,7 +1,7 @@
 ---
 layout: default
 title: Get started
-description: Install v0.8.0, select a Kubernetes context, and complete a safe first investigation.
+description: Build Fixora from the current repository source, select a Kubernetes context, and complete a safe first investigation.
 permalink: /get-started/
 section: get-started
 ---
@@ -10,18 +10,20 @@ section: get-started
 
 Fixora is a local `kubectl` plugin. It uses your kubeconfig and your existing Kubernetes permissions; there is no Fixora account or hosted control plane.
 
-## 1. Install a released binary
+## 1. Build from the current source
 
-The installer downloads the release archive, verifies its checksum, and installs `kubectl-fixora` on your `PATH`. Review [the installer](https://github.com/baka126/fixora-cli/blob/main/scripts/install.sh) before running a remote script.
+This repository does not have a published release yet. Build the current source branch with Go 1.26.12.
 
-**Effect:** Downloads a v0.8.0 archive and writes a local executable. It does not access a cluster.
+**Effect:** Clones source and builds a local executable. It does not access a cluster.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/baka126/fixora-cli/main/scripts/install.sh | VERSION=v0.8.0 sh
-kubectl fixora version
+git clone --branch codex/fixora-cli-latest https://github.com/nonobest/Fixora.git
+cd Fixora
+make build
+./bin/kubectl-fixora version
 ```
 
-You need `kubectl` and a working kubeconfig. Building from source requires the Go version in [`go.mod`](https://github.com/baka126/fixora-cli/blob/v0.8.0/go.mod). Helm or Kustomize are needed only for the matching source workflows. AI credentials are optional.
+You need `kubectl` and a working kubeconfig. Building from source uses the Go version in [`go.mod`](https://github.com/nonobest/Fixora/blob/codex/fixora-cli-latest/go.mod). Helm or Kustomize are needed only for the matching source workflows. AI credentials are optional.
 
 ## 2. Choose the target deliberately
 
@@ -34,7 +36,7 @@ kubectl config current-context
 kubectl fixora status --context my-cluster -n payments
 ```
 
-The [RBAC example](https://github.com/baka126/fixora-cli/blob/v0.8.0/docs/rbac.yaml) includes a read-only ClusterRole and a separate optional shadow Role. Tailor its permissions to your workflow. Missing permission or optional CRDs can reduce coverage.
+The [RBAC example](https://github.com/nonobest/Fixora/blob/codex/fixora-cli-latest/docs/rbac.yaml) includes a read-only ClusterRole and a separate optional shadow Role. Tailor its permissions to your workflow. Missing permission or optional CRDs can reduce coverage.
 
 ## 3. Scan and explain
 

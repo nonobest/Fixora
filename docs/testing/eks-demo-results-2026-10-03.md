@@ -48,7 +48,7 @@ The original eight recoveries above used deterministic repair logic. A separate 
 
 ## Reproduce
 
-Use the locally rebuilt `/Users/baka/Tenets/fixora-cli/bin/kubectl-fixora`. AWS authentication must be active (`awsume fixora`).
+Use the locally rebuilt `./bin/kubectl-fixora`. AWS authentication must be active (`awsume fixora`).
 
 ```sh
 kubectl-fixora fix Deployment/<name> -n fixora-demo --no-ai --preview

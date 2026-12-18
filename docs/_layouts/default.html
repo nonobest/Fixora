@@ -25,7 +25,7 @@
       <a href="{{ '/reference/' | relative_url }}" {% if page.section == 'reference' %}aria-current="page"{% endif %}>Reference</a>
       <a href="{{ '/safety/' | relative_url }}" {% if page.section == 'safety' %}aria-current="page"{% endif %}>Safety</a>
     </nav>
-    <a class="github-link" href="https://github.com/baka126/fixora-cli" aria-label="View Fixora on GitHub">GitHub ↗</a>
+    <a class="github-link" href="https://github.com/nonobest/Fixora" aria-label="View Fixora on GitHub">GitHub ↗</a>
     <details class="mobile-nav"><summary>Menu</summary><nav aria-label="Mobile primary"><a href="{{ '/' | relative_url }}">Overview</a><a href="{{ '/get-started/' | relative_url }}">Get started</a><a href="{{ '/use-cases/' | relative_url }}">Use cases</a><a href="{{ '/guides/' | relative_url }}">Guides</a><a href="{{ '/reference/' | relative_url }}">Reference</a><a href="{{ '/safety/' | relative_url }}">Safety</a></nav></details>
   </div></header>
 
@@ -45,11 +45,11 @@
     <main id="main" class="docs-main"><div class="doc-meta"><a href="{{ '/' | relative_url }}">Documentation</a><span aria-hidden="true">/</span><span>{{ page.section | replace: '-', ' ' | capitalize }}</span></div>
       {% if page.status == 'upcoming' %}<div class="notice upcoming"><strong>Current main, unreleased</strong> · This feature is not included in the v0.8.1 release binary.</div>{% endif %}
       <article class="prose">{{ content }}</article>
-      <div class="doc-end"><a href="{{ '/reference/' | relative_url }}">Browse reference →</a><a href="https://github.com/baka126/fixora-cli/issues/new">Suggest an edit ↗</a></div>
+      <div class="doc-end"><a href="{{ '/reference/' | relative_url }}">Browse reference →</a><a href="https://github.com/nonobest/Fixora/issues/new">Suggest an edit ↗</a></div>
     </main>
   </div>
   {% endif %}
-  <footer class="site-footer"><div><span>Fixora CLI · v0.8.0 release baseline with current-main features labeled</span><span><a href="{{ '/safety/' | relative_url }}">Safety</a> · <a href="https://github.com/baka126/fixora-cli">Source</a></span></div></footer>
+  <footer class="site-footer"><div><span>Fixora CLI · v0.8.0 release baseline with current-main features labeled</span><span><a href="{{ '/safety/' | relative_url }}">Safety</a> · <a href="https://github.com/nonobest/Fixora">Source</a></span></div></footer>
   <script defer src="{{ '/assets/js/search.js' | relative_url }}"></script>
 </body>
 </html>

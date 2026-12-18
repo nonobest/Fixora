@@ -146,7 +146,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--site", type=Path)
-    parser.add_argument("--baseurl", default="/fixora-cli")
+    parser.add_argument("--baseurl", default="/Fixora")
     args = parser.parse_args()
     issues = check_source(args.source)
     if args.site:
