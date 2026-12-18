@@ -53,14 +53,19 @@ func TestDoctorLiveValidatesGeneration(t *testing.T) {
 			t.Errorf("configured credential was not used")
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"choices":[{"finish_reason":"stop","message":{"content":"{\"summary\":\"probe ok\",\"rootCause\":\"synthetic\",\"recommendedFix\":\"none\"}"}}]}`))
+		content := `{"summary":"probe ok","rootCause":"synthetic","recommendedFix":"none"}`
+		if requests > 1 {
+			content = `{"ok":true}`
+		}
+		response, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]string{"content": content}}}})
+		_, _ = w.Write(response)
 	}))
 	defer server.Close()
 	setDoctorEnvironment(t, server.URL)
 
 	result := DoctorLive(context.Background())
-	if result.Status != "ok" || requests != 1 {
-		t.Fatalf("live doctor result=%#v requests=%d; want ok and one provider request", result, requests)
+	if result.Status != "ok" || requests != 2 {
+		t.Fatalf("live doctor result=%#v requests=%d; want ok and diagnosis plus Ask provider requests", result, requests)
 	}
 }
 

@@ -56,25 +56,25 @@ func TestWalkthroughNoShadowExplicitPatch(t *testing.T) {
 	patchPath := t.TempDir() + "/p.yaml"
 	opts := options{
 		output:       "text",
-		shadowVerify: false,
+		shadowVerify: true,
 		delivery:     "patch",
 		visited:      map[string]bool{"delivery": true},
 		outFile:      patchPath,
-		// Step 1 continue, Step 2 proceed. No shadow prompt, no delivery menu.
-		promptInput: bufio.NewReader(strings.NewReader("\n\n")),
+		// Continue past root cause, then explicitly skip shadow verification.
+		promptInput: bufio.NewReader(strings.NewReader("\nn\n")),
 	}
 	var stdout, stderr bytes.Buffer
 	code := runFixWalkthrough(context.Background(), &stdout, &stderr, opts, kube.Kubectl{}, finding, plan, "deployment/api")
 	if code != 0 {
 		t.Fatalf("expected exit 0, got %d (stderr=%q)", code, stderr.String())
 	}
-	if !strings.Contains(stdout.String(), "skipped (--no-shadow)") {
+	if !strings.Contains(stdout.String(), "skipped by choice; patch is unverified") {
 		t.Fatalf("expected shadow-skipped messaging, got %q", stdout.String())
 	}
 	if _, err := os.Stat(patchPath); err != nil {
 		t.Fatalf("expected patch file written at %s: %v", patchPath, err)
 	}
-	if !strings.Contains(stdout.String(), "Outcome: Unverified patch saved") || !strings.Contains(stdout.String(), "cluster unchanged") {
+	if !strings.Contains(stdout.String(), "Outcome: Review-only patch saved") || !strings.Contains(stdout.String(), "cluster unchanged") {
 		t.Fatalf("missing accurate final outcome: %q", stdout.String())
 	}
 }

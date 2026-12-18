@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.3] - 2026-12-11
+
+### Fixed
+- Use a valid default DNS policy for IP-only shadow isolation Pods so Kubernetes accepts the witness and probe Pods.
+
 ## [Unreleased]
 
 ### Added
@@ -34,6 +39,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Include configured container commands, arguments, and observed exit codes in crash-loop diagnostics.
 - Treat successful empty EndpointSlice lists as authoritative, avoiding unnecessary deprecated Endpoints reads during analysis.
 - Combine Gemini answer parts while excluding thought parts; distinguish empty, invalid JSON, and missing-explanation AI responses without printing raw provider output.
+
+## [0.8.2] - 2026-12-10
+
+### Added
+- Publish a digest-pinned multi-architecture shadow probe with release binaries so client installs need no probe-image setup.
+- Make shadow verification optional in the interactive fix flow; skipped checks save an unverified review patch and cannot be used for cluster delivery.
+
+### Fixed
+- Default ChatGPT plan sign-in to JSON-schema output and accept standard JSON Responses bodies so AI remediation responses satisfy Fixora's response contract.
+- Update the Go toolchain and `golang.org/x/net` to patched releases after the security scan reported reachable standard-library and HTTP vulnerabilities.
 
 ## [0.8.1]
 
@@ -115,3 +130,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixed missing trailing newline on repository patch writes.
 - Fixed inconsistent etcd pagination by pinning `ResourceVersion`.
 
+- Publish a digest-pinned multi-architecture shadow probe with release binaries and make the interactive shadow check optional, retaining review-only behavior when skipped.
+- Default ChatGPT plan sign-in to JSON-schema output and support standard JSON Responses bodies so AI remediation results satisfy Fixora's response contract.

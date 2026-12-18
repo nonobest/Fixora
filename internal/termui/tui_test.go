@@ -201,7 +201,21 @@ spec:
 	runGit(t, dir, "commit", "-m", "initial")
 	toolDir := t.TempDir()
 	gh := filepath.Join(toolDir, "gh")
-	if err := os.WriteFile(gh, []byte("#!/usr/bin/env sh\necho https://example.test/pr/1\n"), 0o755); err != nil {
+	ghScript := "#!/usr/bin/env sh\n" +
+		"case \" $* \" in *\" --method POST \"*) printf '%s\\n' '{\"html_url\":\"https://github.com/fixora/test/pull/1\"}' ;; *) printf '%s\\n' '{\"default_branch\":\"main\"}' ;; esac\n"
+	if err := os.WriteFile(gh, []byte(ghScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	git := filepath.Join(toolDir, "git")
+	gitWrapper := "#!/usr/bin/env sh\n" +
+		"if [ \"$1\" = remote ] && [ \"$2\" = get-url ]; then echo https://github.com/fixora/test.git; exit 0; fi\n" +
+		"if [ \"$1\" = push ]; then unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; fi\n" +
+		"exec " + gitPath + " \"$@\"\n"
+	if err := os.WriteFile(git, []byte(gitWrapper), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	oldPath := os.Getenv("PATH")
@@ -222,7 +236,7 @@ spec:
 	if err := cmd.Run(); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "https://example.test/pr/1") {
+	if !strings.Contains(out.String(), "https://github.com/fixora/test/pull/1") {
 		t.Fatalf("expected fake PR URL, got %s", out.String())
 	}
 	if got := strings.TrimSpace(runGit(t, dir, "rev-parse", "--abbrev-ref", "HEAD")); got != "fixora/test" {
