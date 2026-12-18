@@ -23,7 +23,7 @@ Use `-o json`, `yaml`, `markdown`, `sarif`, `junit`, or `prometheus` where the c
 
 ## Cache and memory
 
-`cache path|stats|list|purge|clear` manages local cache metadata; `cache add|get|remove` manages K8sGPT-style remote-cache entries. `memory list|clear` manages local scenario memory. Removing cached items does not affect Kubernetes objects.
+`cache path|stats|list|purge|clear` manages local cache metadata; `cache add|get|remove` manages remote-cache entries. `memory list|clear` manages local scenario memory. Removing cached items does not affect Kubernetes objects.
 
 **Effect:** Reads local cache paths and metadata; no cluster writes.
 

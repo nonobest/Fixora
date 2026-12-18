@@ -8,7 +8,7 @@ import (
 	"github.com/fixora/kubectl-fixora/internal/kube"
 )
 
-func TestConfigMapAnalyzerImportsK8sGPTUsageChecks(t *testing.T) {
+func TestConfigMapAnalyzerUsageChecks(t *testing.T) {
 	ctx := scanContextWithItems(map[string][]map[string]any{
 		"configmaps": {
 			configMapFixture("prod", "unused", map[string]any{"key": "value"}, nil, nil, nil),
@@ -16,7 +16,6 @@ func TestConfigMapAnalyzerImportsK8sGPTUsageChecks(t *testing.T) {
 			configMapFixture("prod", "large", map[string]any{"payload": strings.Repeat("x", 1024*1024+1)}, nil, nil, nil),
 			configMapFixture("prod", "used", map[string]any{"key": "value"}, nil, nil, nil),
 			configMapFixture("prod", "dashboard", map[string]any{"dashboard.json": "{}"}, nil, map[string]any{"grafana_dashboard": "1"}, nil),
-			configMapFixture("prod", "skip", map[string]any{"key": "value"}, nil, nil, map[string]any{"k8sgpt.ai/skip-usage-check": "true"}),
 		},
 		"pods": {
 			{
@@ -41,10 +40,9 @@ func TestConfigMapAnalyzerImportsK8sGPTUsageChecks(t *testing.T) {
 	assertFindingStatus(t, findings, "Large")
 	assertNoFindingForResource(t, findings, "used")
 	assertNoFindingForResource(t, findings, "dashboard")
-	assertNoFindingForResource(t, findings, "skip")
 }
 
-func TestNetworkPolicyAnalyzerImportsK8sGPTSelectorChecks(t *testing.T) {
+func TestNetworkPolicyAnalyzerSelectorChecks(t *testing.T) {
 	ctx := scanContextWithItems(map[string][]map[string]any{
 		"networkpolicies": {
 			{
@@ -99,7 +97,7 @@ func TestServiceAnalyzerUsesEndpointSlices(t *testing.T) {
 	assertFindingStatus(t, findings, "NotReadyEndpoints")
 }
 
-func TestNodeAnalyzerImportsK8sGPTConditionChecks(t *testing.T) {
+func TestNodeAnalyzerConditionChecks(t *testing.T) {
 	ctx := scanContextWithItems(map[string][]map[string]any{
 		"nodes": {
 			{
@@ -123,7 +121,7 @@ func TestNodeAnalyzerImportsK8sGPTConditionChecks(t *testing.T) {
 	}
 }
 
-func TestPVCAnalyzerImportsK8sGPTProvisioningAndStorageChecks(t *testing.T) {
+func TestPVCAnalyzerProvisioningAndStorageChecks(t *testing.T) {
 	ctx := NewScanContext(context.Background(), fakeReader{
 		items: map[string][]map[string]any{
 			"pvc": {
@@ -156,7 +154,7 @@ func TestPVCAnalyzerImportsK8sGPTProvisioningAndStorageChecks(t *testing.T) {
 	assertNoFindingForResource(t, findings, "healthy")
 }
 
-func TestGatewayAPIAnalyzerImportsK8sGPTRouteDependencyChecks(t *testing.T) {
+func TestGatewayAPIAnalyzerRouteDependencyChecks(t *testing.T) {
 	ctx := scanContextWithItems(map[string][]map[string]any{
 		"gatewayclasses.gateway.networking.k8s.io": {
 			{
@@ -197,7 +195,7 @@ func TestGatewayAPIAnalyzerImportsK8sGPTRouteDependencyChecks(t *testing.T) {
 	assertFindingStatus(t, findings, "BackendPortMismatch")
 }
 
-func TestOLMAnalyzerImportsK8sGPTOperatorChecks(t *testing.T) {
+func TestOLMAnalyzerOperatorChecks(t *testing.T) {
 	ctx := scanContextWithItems(map[string][]map[string]any{
 		"catalogsources.operators.coreos.com": {
 			{"metadata": map[string]any{"namespace": "openshift-marketplace", "name": "broken"}, "status": map[string]any{"connectionState": map[string]any{"lastObservedState": "TRANSIENT_FAILURE", "address": "catalog:50051"}}},

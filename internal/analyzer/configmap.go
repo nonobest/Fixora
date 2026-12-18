@@ -24,8 +24,8 @@ func (a Analyzer) analyzeConfigMaps(ctx *ScanContext) ([]Finding, error) {
 	out := []Finding{}
 	for _, cm := range configMaps {
 		namespace, name := objectNamespaceName(cm)
-		labels, annotations := objectLabelsAnnotations(cm)
-		if configMapUsageCheckSkipped(labels, annotations) {
+		labels, _ := objectLabelsAnnotations(cm)
+		if configMapUsageCheckSkipped(labels) {
 			continue
 		}
 		if !used[keyFor(namespace, name)] {
@@ -170,16 +170,13 @@ func configMapSize(cm map[string]any) int {
 	return total
 }
 
-func configMapUsageCheckSkipped(labels, annotations map[string]string) bool {
-	if annotations["k8sgpt.ai/skip-usage-check"] == "true" {
-		return true
-	}
+func configMapUsageCheckSkipped(labels map[string]string) bool {
 	for _, label := range []string{"grafana_dashboard", "grafana_datasource", "prometheus_rule", "fluentd_config"} {
 		if _, ok := labels[label]; ok {
 			return true
 		}
 	}
-	return labels["k8sgpt.ai/dynamically-loaded"] == "true"
+	return false
 }
 
 func podAllContainers(pod map[string]any) []any {
