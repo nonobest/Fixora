@@ -111,8 +111,8 @@ func waitFor(t *testing.T, timeout time.Duration, desc string, cond func() bool,
 }
 
 // newNamespace creates a namespace named for the test and deletes it on
-// cleanup. Per-test namespaces isolate resources, while the end-to-end suite
-// runs sequentially to avoid saturating the small policy-enforcing test cluster.
+// cleanup. Per-test namespaces isolate resources, and the E2E runner caps
+// parallel test execution to avoid saturating the policy-enforcing test cluster.
 func newNamespace(t *testing.T) string {
 	t.Helper()
 

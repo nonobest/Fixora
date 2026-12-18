@@ -32,6 +32,7 @@ const readyImage = "registry.k8s.io/pause:3.9"
 // supplied the plan keeps its TODO_ placeholder, ApplyEligible is false, and
 // the command must refuse to mutate the cluster.
 func TestApplyGateBlocksIneligiblePlan(t *testing.T) {
+	t.Parallel()
 	ns := newNamespace(t)
 	applyFixture(t, ns, "broken-deploy.yaml")
 	waitForImagePullFailure(t, ns, "broken-api")
@@ -56,6 +57,7 @@ func TestApplyGateBlocksIneligiblePlan(t *testing.T) {
 // TestApplyGateAllowsEligiblePlan is the positive case. Without it, a gate
 // that refuses everything would pass the negative test while being broken.
 func TestApplyGateAllowsEligiblePlan(t *testing.T) {
+	t.Parallel()
 	ns := newNamespace(t)
 	applyFixture(t, ns, "broken-deploy.yaml")
 	waitForImagePullFailure(t, ns, "broken-api")

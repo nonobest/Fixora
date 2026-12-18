@@ -73,6 +73,7 @@ func TestScenarioDelivery(t *testing.T) {
 	for _, c := range cases {
 		c := c
 		t.Run(strings.TrimSuffix(c.fixture, ".yaml"), func(t *testing.T) {
+			t.Parallel()
 			ns := newNamespace(t)
 			applyFixture(t, ns, "scenarios/"+c.fixture)
 

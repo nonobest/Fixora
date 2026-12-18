@@ -12,6 +12,7 @@ import (
 // Rollback behavior is exercised by coordinate package tests after the
 // workflow was changed to require successful verification before production.
 func TestCoordinateShadowGateBlocksUnhealthyCandidates(t *testing.T) {
+	t.Parallel()
 	ns := newNamespace(t)
 
 	applyDeployWithMeta(t, ns, "coord-a", nil, nil)
@@ -27,6 +28,7 @@ func TestCoordinateShadowGateBlocksUnhealthyCandidates(t *testing.T) {
 		"deployment/coord-a", "deployment/coord-b",
 		"-n", ns, "--no-ai",
 		"--rollout-timeout", "30s",
+		"--shadow-timeout", "90s",
 		"--container", "api", "--image", "registry.k8s.io/pause:no-such-tag-e2e")
 
 	if code == 0 {
@@ -45,6 +47,7 @@ func TestCoordinateShadowGateBlocksUnhealthyCandidates(t *testing.T) {
 // Without this, a passing rollback test alone could not distinguish "rolled
 // back correctly" from "never applied anything in the first place".
 func TestCoordinatePreflightAbortMutatesNothing(t *testing.T) {
+	t.Parallel()
 	ns := newNamespace(t)
 
 	applyDeployWithMeta(t, ns, "pre-a", nil, nil)

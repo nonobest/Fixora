@@ -13,11 +13,13 @@ import (
 	"github.com/fixora/kubectl-fixora/internal/shadow"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 // TestShadowCleansUpOnFailure is the load-bearing case. A failed shadow run
 // that leaks its isolated namespace is the most damaging outcome this tool can produce.
 func TestShadowCleansUpOnFailure(t *testing.T) {
+	t.Parallel()
 	ns := newNamespace(t)
 	applyDeployWithMeta(t, ns, "shadow-target", nil, nil)
 	waitForImagePullFailure(t, ns, "shadow-target")
@@ -37,7 +39,7 @@ func TestShadowCleansUpOnFailure(t *testing.T) {
 	}
 	plan := fix.BuildPlan(finding)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
 	defer cancel()
 
 	res, err := shadow.Run(ctx, c, shadow.Request{
@@ -79,6 +81,7 @@ func TestShadowCleansUpOnFailure(t *testing.T) {
 // TestShadowLeavesProductionUntouched asserts the sandbox never touches the
 // real workload, whatever the verification outcome.
 func TestShadowLeavesProductionUntouched(t *testing.T) {
+	t.Parallel()
 	ns := newNamespace(t)
 	applyDeployWithMeta(t, ns, "shadow-prod", nil, nil)
 	waitForImagePullFailure(t, ns, "shadow-prod")
@@ -93,7 +96,7 @@ func TestShadowLeavesProductionUntouched(t *testing.T) {
 		Status:       "ImagePullBackOff",
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
 	defer cancel()
 
 	res, err := shadow.Run(ctx, c, shadow.Request{
@@ -120,21 +123,18 @@ func TestShadowLeavesProductionUntouched(t *testing.T) {
 // TestShadowSameNamespaceResolvesEnvFromConfigMap exercises a live API server
 // and kubelet with a whole-ConfigMap envFrom input.
 func TestShadowSameNamespaceResolvesEnvFromConfigMap(t *testing.T) {
+	t.Parallel()
 	ns := newNamespace(t)
 	applyDeployWithMeta(t, ns, "shadow-configmap", nil, nil)
 	c := typedClient(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
 	defer cancel()
 	_, err := c.Clientset.CoreV1().ConfigMaps(ns).Create(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "app-config", Namespace: ns}, Data: map[string]string{"MODE": "demo"}}, metav1.CreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	deployment, err := c.Clientset.AppsV1().Deployments(ns).Get(ctx, "shadow-configmap", metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	deployment.Spec.Template.Spec.Containers[0].EnvFrom = []corev1.EnvFromSource{{ConfigMapRef: &corev1.ConfigMapEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: "app-config"}}}}
-	if _, err = c.Clientset.AppsV1().Deployments(ns).Update(ctx, deployment, metav1.UpdateOptions{}); err != nil {
+	patchTemplate := []byte(`{"spec":{"template":{"spec":{"containers":[{"name":"api","envFrom":[{"configMapRef":{"name":"app-config"}}]}]}}}}`)
+	if _, err = c.Clientset.AppsV1().Deployments(ns).Patch(ctx, "shadow-configmap", types.StrategicMergePatchType, patchTemplate, metav1.PatchOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	waitForImagePullFailure(t, ns, "shadow-configmap")

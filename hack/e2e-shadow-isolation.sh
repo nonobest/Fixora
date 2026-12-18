@@ -69,11 +69,16 @@ fi
 
 tags="${FIXORA_E2E_TEST_TAGS:-e2e}"
 timeout="${FIXORA_E2E_TIMEOUT:-25m}"
+parallel="${FIXORA_E2E_PARALLEL:-3}"
 run_pattern="${FIXORA_E2E_RUN:-}"
+if [[ ! "$parallel" =~ ^[1-9][0-9]*$ ]]; then
+  echo "FIXORA_E2E_PARALLEL must be a positive integer" >&2
+  exit 1
+fi
 if [[ -n "$run_pattern" ]]; then
   FIXORA_E2E_KIND_CLUSTER="$cluster" FIXORA_SHADOW_PROBE_IMAGE="$probe_image" \
-    go test -tags "$tags" -timeout "$timeout" -v -run "$run_pattern" ./test/e2e/...
+    go test -tags "$tags" -timeout "$timeout" -parallel "$parallel" -v -run "$run_pattern" ./test/e2e/...
 else
   FIXORA_E2E_KIND_CLUSTER="$cluster" FIXORA_SHADOW_PROBE_IMAGE="$probe_image" \
-    go test -tags "$tags" -timeout "$timeout" -v ./test/e2e/...
+    go test -tags "$tags" -timeout "$timeout" -parallel "$parallel" -v ./test/e2e/...
 fi
