@@ -27,7 +27,7 @@ The node-dependent pending sizing is a candidate checked in shadow, not a produc
 
 ## Authorized setup for the final three scenarios
 
-The user authorized synthetic prerequisites and a healthy startup baseline. Reusable manifests and commands are documented in [the demo fixture guide](../../test/demo-eks/README.md).
+The user authorized synthetic prerequisites and a healthy startup baseline. Reusable manifests and commands are documented in the [demo fixture guide](https://github.com/nonobest/Fixora/blob/main/test/demo-eks/README.md).
 
 - Created Secret `fixora-non-existent-secret`, key `some-key`, with a public synthetic test value. Fixora does not invent production secrets.
 - Created ephemeral PostgreSQL and a connection ConfigMap. Changed the demo's one-shot TCP client into a recurring check during fixture setup, retaining its broken endpoint values for Fixora to repair. The Deployment annotation explicitly selects the approved connection source. The client verifies TCP connectivity, not SQL queries or authentication.
