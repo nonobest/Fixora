@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 set -eu
 
-REPO="${FIXORA_CLI_REPO:-baka126/fixora-cli}"
+REPO="${FIXORA_CLI_REPO:-nonobest/Fixora}"
 BINARY="${FIXORA_CLI_BINARY:-kubectl-fixora}"
 REQUESTED_INSTALL_DIR="${INSTALL_DIR:-}"
 VERSION="${VERSION:-latest}"

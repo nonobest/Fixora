@@ -1,16 +1,18 @@
 # Fixora CLI
 
-[![Documentation](https://img.shields.io/badge/docs-GitHub%20Pages-087e78)](https://baka126.github.io/fixora-cli/) [![CI](https://github.com/baka126/fixora-cli/actions/workflows/ci.yml/badge.svg)](https://github.com/baka126/fixora-cli/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/baka126/fixora-cli)](https://github.com/baka126/fixora-cli/releases)
+[![Documentation source](https://img.shields.io/badge/docs-repository-087e78)](https://github.com/nonobest/Fixora/tree/codex/fixora-cli-latest/docs) [![CI](https://github.com/nonobest/Fixora/actions/workflows/ci.yml/badge.svg?branch=codex%2Ffixora-cli-latest)](https://github.com/nonobest/Fixora/actions/workflows/ci.yml?query=branch%3Acodex%2Ffixora-cli-latest)
 
 **Find Kubernetes failures, understand their evidence, and verify a proposed repair in isolation before delivery.** Fixora is a local `kubectl` plugin: it uses your kubeconfig and has no hosted control plane. AI is optional and uses the provider you configure.
 
 ## Install and try it
 
-The published release is v0.8.0. The installer checks the downloaded archive against its SHA-256 checksum. Review [the installer](https://github.com/baka126/fixora-cli/blob/main/scripts/install.sh) before running it.
+This repository does not have a published release yet. Build the current source branch with Go 1.26.12 by following the [source setup guide](docs/get-started.md).
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/baka126/fixora-cli/main/scripts/install.sh | VERSION=v0.8.0 sh
-kubectl fixora version
+git clone --branch codex/fixora-cli-latest https://github.com/nonobest/Fixora.git
+cd Fixora
+make build
+./bin/kubectl-fixora version
 ```
 
 You need `kubectl`, a working kubeconfig, and read access to the resources you investigate. Start with:
@@ -21,7 +23,7 @@ kubectl fixora why deployment/api -n prod --proof
 kubectl fixora fix deployment/api -n prod --container api --image ghcr.io/example/api:v1.2.3 --preview
 ```
 
-These commands read cluster evidence; incident workflows read bounded container logs by default. Use `--include-logs=false` to prevent log reads. `--preview` shows a diagnosis and proposed patch only—it does not verify or apply a repair. See [Get started](https://baka126.github.io/fixora-cli/get-started/) and the [incident workflow](https://baka126.github.io/fixora-cli/guides/incident-workflow/).
+These commands read cluster evidence; incident workflows read bounded container logs by default. Use `--include-logs=false` to prevent log reads. `--preview` shows a diagnosis and proposed patch only—it does not verify or apply a repair. See [Get started](docs/get-started.md) and the [incident workflow](docs/guides/incident-workflow.md).
 
 ## How Fixora works
 
@@ -47,7 +49,7 @@ Fixora uses its own deterministic analyzers and AI provider adapters; K8sGPT is 
 
 `kubectl fixora demo` is available in the current development branch, not in the published v0.8.0 release. It creates a run-labeled failing workload in a generated namespace, proposes a repair, and can verify the candidate in a separate shadow namespace. Ingress and egress are denied by default. The demo does not apply a repair to the fixture or deliver it to production; run it only against a disposable test context.
 
-The default probe fixture is available without AI. `config` and `oom` scenarios and up to two AI revisions are also available in this branch. Review the [demo guide](https://baka126.github.io/fixora-cli/testing/disposable-demo/) before running it.
+The default probe fixture is available without AI. `config` and `oom` scenarios and up to two AI revisions are also available in this branch. Review the [demo guide](docs/testing/disposable-demo.md) before running it.
 
 ```sh
 kubectl fixora demo --preview
@@ -65,7 +67,7 @@ The preview creates no resources. Run a scenario only in a disposable test conte
 - Specialist investigations for routing, DNS, storage, RBAC, security policy, node pressure, Jobs, Helm, and GitOps.
 - Operator tools including structured reports, local cache, custom analyzers, a local HTTP API, and an MCP server.
 
-The [use cases](https://baka126.github.io/fixora-cli/use-cases/), [command and analyzer reference](https://baka126.github.io/fixora-cli/reference/), and [safety guide](https://baka126.github.io/fixora-cli/safety/) explain scope and limits.
+The [use cases](docs/use-cases/index.md), [command and analyzer reference](docs/reference/index.md), and [safety guide](docs/safety.md) explain scope and limits.
 
 ## Development branch features
 
@@ -73,7 +75,7 @@ The current branch includes features beyond v0.8.0. The references mark these **
 
 The AI guide explains the difference between Fixora's direct API providers and using a signed-in assistant host, with setup and troubleshooting steps for [ChatGPT, Claude Code, Antigravity, Codex, and `ai doctor`](docs/guides/ai.md). MCP permissions and access boundaries are covered in the [MCP guide](docs/guides/mcp.md).
 
-The development branch's `plugins/fixora` package adds a `/fixora` command for Claude Code. It provides read-only diagnosis and repair previews; it does not enable MCP shadow verification or apply tools. Install it only after installing a release that contains the plugin and confirming your kubeconfig targets the intended cluster. [Plugin package](https://github.com/baka126/fixora-cli/tree/main/plugins/fixora).
+The development branch's `plugins/fixora` package adds a `/fixora` command for Claude Code. It provides read-only diagnosis and repair previews; it does not enable MCP shadow verification or apply tools. Install it only after installing a release that contains the plugin and confirming your kubeconfig targets the intended cluster. [Plugin package](https://github.com/nonobest/Fixora/tree/codex/fixora-cli-latest/plugins/fixora).
 
 ## Build and contribute
 
@@ -86,8 +88,8 @@ python3 -m unittest tests.test_check_docs
 python3 scripts/check_docs.py --source docs
 ```
 
-The Jekyll documentation source is in [`docs/`](docs/). Documentation changes are checked in GitHub Actions; only reviewed `main` changes deploy to GitHub Pages. Report bugs or missing use cases in the [issue tracker](https://github.com/baka126/fixora-cli/issues/new).
+The Jekyll documentation source is in [`docs/`](docs/). Documentation changes are checked in GitHub Actions; only reviewed `main` changes deploy to GitHub Pages. Report bugs or missing use cases in the [issue tracker](https://github.com/nonobest/Fixora/issues/new).
 
 ## Safety
 
-Fixora uses your Kubernetes identity. Scans read cluster state; shadow verification creates temporary resources; cluster delivery writes to the target; PR delivery changes repository source. AI can send redacted evidence to your configured provider. Development builds can send an identifier-free session summary only when explicitly enabled and pointed at a collector you trust. Review permissions, diffs, and verification status, and treat AI and shadow results as evidence rather than guarantees. See the [full safety guidance](https://baka126.github.io/fixora-cli/safety/).
+Fixora uses your Kubernetes identity. Scans read cluster state; shadow verification creates temporary resources; cluster delivery writes to the target; PR delivery changes repository source. AI can send redacted evidence to your configured provider. Development builds can send an identifier-free session summary only when explicitly enabled and pointed at a collector you trust. Review permissions, diffs, and verification status, and treat AI and shadow results as evidence rather than guarantees. See the [full safety guidance](docs/safety.md).

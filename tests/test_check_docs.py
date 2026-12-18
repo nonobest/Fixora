@@ -81,21 +81,21 @@ class GeneratedChecks(unittest.TestCase):
 
     def test_missing_baseurl(self):
         root = self.make_site('<a href="/get-started/">Start</a>')
-        self.assertTrue(any("missing baseurl" in issue for issue in check_site(root, "/fixora-cli")))
+        self.assertTrue(any("missing baseurl" in issue for issue in check_site(root, "/Fixora")))
 
     def test_excluded_working_page(self):
         root = self.make_site("<h1>Home</h1>")
         (root / "superpowers").mkdir()
         (root / "superpowers" / "plan.html").write_text("plan")
-        self.assertTrue(any("excluded page published" in issue for issue in check_site(root, "/fixora-cli")))
+        self.assertTrue(any("excluded page published" in issue for issue in check_site(root, "/Fixora")))
 
     def test_missing_site_asset(self):
-        root = self.make_site('<link rel="stylesheet" href="/fixora-cli/assets/css/missing.css">')
-        self.assertTrue(any("broken local link" in issue for issue in check_site(root, "/fixora-cli")))
+        root = self.make_site('<link rel="stylesheet" href="/Fixora/assets/css/missing.css">')
+        self.assertTrue(any("broken local link" in issue for issue in check_site(root, "/Fixora")))
 
     def test_missing_generated_fragment(self):
-        root = self.make_site('<a href="/fixora-cli/#absent">Missing section</a>')
-        self.assertTrue(any("broken local fragment" in issue for issue in check_site(root, "/fixora-cli")))
+        root = self.make_site('<a href="/Fixora/#absent">Missing section</a>')
+        self.assertTrue(any("broken local fragment" in issue for issue in check_site(root, "/Fixora")))
 
 
 class ReleaseBehaviorChecks(unittest.TestCase):

@@ -3,7 +3,7 @@
   "description": "Claude Code plugins maintained by the Fixora CLI project.",
   "owner": {
     "name": "Fixora contributors",
-    "url": "https://github.com/baka126/fixora-cli"
+    "url": "https://github.com/nonobest/Fixora"
   },
   "plugins": [
     {

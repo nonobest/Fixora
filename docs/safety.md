@@ -12,7 +12,7 @@ Fixora runs locally with your Kubernetes identity. Grant the narrowest access ne
 
 ## Separate read and write permissions
 
-Scanning needs read access to Pods, workloads, Events, and any optional resource you select. Incident commands read bounded logs by default and require `pods/log`; use `--include-logs=false` to prevent these reads. The [RBAC example](https://github.com/baka126/fixora-cli/blob/v0.8.0/docs/rbac.yaml) includes a read-only ClusterRole plus a separate optional shadow Role. Tailor them to your namespace and analyzers. A denied read becomes a coverage gap.
+Scanning needs read access to Pods, workloads, Events, and any optional resource you select. Incident commands read bounded logs by default and require `pods/log`; use `--include-logs=false` to prevent these reads. The [RBAC example](https://github.com/nonobest/Fixora/blob/codex/fixora-cli-latest/docs/rbac.yaml) includes a read-only ClusterRole plus a separate optional shadow Role. Tailor them to your namespace and analyzers. A denied read becomes a coverage gap.
 
 Shadow verification additionally needs permission to create and delete temporary Pods and NetworkPolicies. Cluster delivery needs write permission on the exact target workload. Source/PR delivery needs local repository access and, if opening a PR, remote credentials. Keep those roles separate where your organization can.
 
