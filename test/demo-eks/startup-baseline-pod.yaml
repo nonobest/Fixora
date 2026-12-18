@@ -1,0 +1,22 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: fixora-startup-baseline
+  namespace: fixora-demo
+  labels:
+    fixora.io/demo-baseline: "true"
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  containers:
+  - name: broken-app
+    image: public.ecr.aws/docker/library/busybox:1.36
+    command: ["sh", "-c", "mkdir -p /tmp/fixora-www; printf 'Fixora demo is healthy\\n' > /tmp/fixora-www/index.html; exec httpd -f -p 8080 -h /tmp/fixora-www"]
+    ports:
+    - containerPort: 8080
+    readinessProbe:
+      httpGet:
+        path: /
+        port: 8080
+      initialDelaySeconds: 1
+      periodSeconds: 2

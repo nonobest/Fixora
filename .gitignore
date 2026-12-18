@@ -1,0 +1,26 @@
+bin/
+dist/
+*.test
+*.out
+coverage.txt
+.DS_Store
+kubectl-fixora
+CLAUDE.md
+docs/superpowers
+
+# build + fix outputs
+/fixora-cli
+fixora-patch.yaml
+
+# Go build cache (Codex/local)
+.codex-go-cache/
+fixora-demo
+
+# Terraform local state, plans, and downloaded providers/modules
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+
+/infra/
