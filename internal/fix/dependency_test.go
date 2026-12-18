@@ -1,8 +1,10 @@
 package fix
 
 import (
-	"gopkg.in/yaml.v3"
+	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 func TestConnectionConfigPatchClearsLiteralsAndPreservesOtherConfiguration(t *testing.T) {
@@ -48,5 +50,34 @@ func TestConnectionConfigPatchDeclinesUnsafeSource(t *testing.T) {
 				t.Fatal("unsafe source accepted")
 			}
 		})
+	}
+}
+
+func TestConnectionValuesPatchChangesOnlyReviewedDatabaseVariables(t *testing.T) {
+	p := WithConnectionValuesPatch(Plan{Resource: "Deployment/client", Namespace: "demo", Strategy: "runtime", Confidence: 90}, "client", "postgres-svc", "5432")
+	if !p.ApplyEligible || !strings.Contains(strings.Join(p.Guardrails, ","), "shadow-required") {
+		t.Fatalf("want concrete shadow-gated env plan, got %+v", p)
+	}
+	var patch map[string]any
+	if err := yaml.Unmarshal([]byte(p.PatchTemplate), &patch); err != nil {
+		t.Fatal(err)
+	}
+	spec := patch["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
+	container := spec["containers"].([]any)[0].(map[string]any)
+	if container["name"] != "client" || len(container) != 2 {
+		t.Fatalf("patch should identify only one container and its env: %#v", container)
+	}
+	env := container["env"].([]any)
+	want := map[string]string{"DB_HOST": "postgres-svc", "DB_PORT": "5432"}
+	for _, raw := range env {
+		entry := raw.(map[string]any)
+		name := entry["name"].(string)
+		if entry["value"] != want[name] || entry["valueFrom"] != nil {
+			t.Fatalf("unexpected connection env patch: %#v", entry)
+		}
+		delete(want, name)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing env patches: %#v", want)
 	}
 }

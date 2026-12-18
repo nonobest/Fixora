@@ -232,6 +232,68 @@ func (s Store) List(clusterID string) ([]Session, error) {
 	return out, nil
 }
 
+// Latest returns the most recently updated unexpired session for a cluster.
+// Unlike List, it includes the bounded conversation so an interactive Ask can
+// resume context without requiring the user to copy a session ID. The caller
+// still refreshes live Kubernetes evidence before answering.
+func (s Store) Latest(clusterID string) (Session, error) {
+	storeMu.Lock()
+	defer storeMu.Unlock()
+	clusterID = normalizeClusterID(clusterID)
+	if !clusterIDPattern.MatchString(clusterID) {
+		return Session{}, errors.New("invalid cluster identifier")
+	}
+	state, err := s.read()
+	if err != nil {
+		return Session{}, err
+	}
+	now := s.now()
+	var latest Session
+	for _, session := range state.Sessions {
+		if session.ClusterID != clusterID || now.Sub(session.UpdatedAt) > sessionMaxAge {
+			continue
+		}
+		if latest.ID == "" || session.UpdatedAt.After(latest.UpdatedAt) {
+			latest = session
+		}
+	}
+	if latest.ID == "" {
+		return Session{}, errors.New("no saved Ask conversation was found")
+	}
+	return latest, nil
+}
+
+// RecentTurns returns a small, chronological memory of older conversations.
+// It contains only normalized request/answer summaries, never live evidence.
+func (s Store) RecentTurns(clusterID, excludeID string, limit int) ([]Turn, error) {
+	storeMu.Lock()
+	defer storeMu.Unlock()
+	clusterID = normalizeClusterID(clusterID)
+	if !clusterIDPattern.MatchString(clusterID) {
+		return nil, errors.New("invalid cluster identifier")
+	}
+	if limit <= 0 || limit > maxTurns {
+		limit = maxTurns
+	}
+	state, err := s.read()
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	now := s.now()
+	var turns []Turn
+	for id, session := range state.Sessions {
+		if id == excludeID || session.ClusterID != clusterID || now.Sub(session.UpdatedAt) > sessionMaxAge {
+			continue
+		}
+		turns = append(turns, session.Turns...)
+	}
+	sort.SliceStable(turns, func(i, j int) bool { return turns[i].At.Before(turns[j].At) })
+	if len(turns) > limit {
+		turns = turns[len(turns)-limit:]
+	}
+	return turns, nil
+}
+
 func (s Store) Delete(id, clusterID string) error {
 	storeMu.Lock()
 	defer storeMu.Unlock()

@@ -459,15 +459,20 @@ func (k Kubectl) Diff(ctx context.Context, file string) (string, error) {
 	if k.Context != "" {
 		full = append(full, "--context", k.Context)
 	}
-	full = append(full, "diff", "-f", file)
+	proposal, err := os.ReadFile(file)
+	if err != nil {
+		return "", fmt.Errorf("read repair proposal: %w", err)
+	}
+	digest := sha256.Sum256(proposal)
+	full = append(full, "diff", "--server-side", "--force-conflicts", fmt.Sprintf("--field-manager=fixora-%x", digest[:8]), "-f", file)
 	cmd := exec.CommandContext(ctx, "kubectl", full...)
 	out, err := cmd.CombinedOutput()
 	text := strings.TrimSpace(string(out))
-	if err != nil && kubectlErrorOutput(text) {
-		return "", fmt.Errorf("kubectl diff: %w: %s", err, text)
-	}
-	if err != nil && text == "" {
-		return "", err
+	if err != nil {
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 1 || text == "" || kubectlErrorOutput(text) {
+			return "", fmt.Errorf("kubectl diff: %w: %s", err, text)
+		}
 	}
 	return text, nil
 }

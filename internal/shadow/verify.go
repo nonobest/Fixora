@@ -184,6 +184,12 @@ func verifyCloneWithEvidenceProgress(ctx context.Context, c *kube.TypedClient, n
 					continue
 				}
 				result.Ready = false
+				if reason, pending := unresolvedStartupState(pod); pending {
+					result.Inconclusive = true
+					result.Message = "candidate did not reach Running before the startup allowance ended: " + reason
+					enrichFailure(c, namespace, name, &result)
+					return result
+				}
 				result.Inconclusive = !known && podReady(pod)
 				result.Message = "pod did not become Ready within the startup allowance"
 				if result.Inconclusive {
@@ -406,6 +412,30 @@ func terminalFailure(reason string) bool {
 	default:
 		return false
 	}
+}
+
+// unresolvedStartupState keeps a clone stuck before Running from being
+// reported as a workload repair failure. ContainerCreating is a generic
+// waiting state. Events may explain it, but that state alone does not establish
+// whether the candidate image or workload configuration is at fault.
+func unresolvedStartupState(pod *corev1.Pod) (string, bool) {
+	if pod == nil || pod.Status.Phase != corev1.PodPending {
+		return "", false
+	}
+	for _, status := range append(pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses...) {
+		if status.State.Waiting == nil {
+			continue
+		}
+		reason := strings.TrimSpace(status.State.Waiting.Reason)
+		if reason == "" {
+			reason = "container is still waiting to start"
+		}
+		if terminalFailure(reason) {
+			return "", false
+		}
+		return reason, true
+	}
+	return "Pod is still Pending", true
 }
 
 func enrichFailure(c *kube.TypedClient, namespace, name string, attempt *Attempt) {

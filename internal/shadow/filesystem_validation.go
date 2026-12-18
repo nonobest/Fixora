@@ -10,6 +10,14 @@ import (
 // Filesystem candidates may add workload-specific ephemeral mounts, but cannot
 // supply persistent or host storage, alter container identity, or execute code.
 func validateFilesystemSpec(spec map[string]any) []string {
+	return validateFilesystemSpecWithContainerFields(spec, map[string]bool{"name": true, "volumeMounts": true})
+}
+
+func validateDynamicFilesystemSpec(spec map[string]any) []string {
+	return validateFilesystemSpecWithContainerFields(spec, dynamicContainerFields())
+}
+
+func validateFilesystemSpecWithContainerFields(spec map[string]any, allowedContainerFields map[string]bool) []string {
 	var reasons []string
 	if sc, ok := nestedMap(spec, "securityContext"); ok {
 		group, err := strconv.ParseInt(fmt.Sprint(sc["fsGroup"]), 10, 64)
@@ -41,8 +49,13 @@ func validateFilesystemSpec(spec map[string]any) []string {
 	for _, c := range containers {
 		name := stringValue(c["name"])
 		mounts := sliceMaps(c["volumeMounts"])
-		if name == "" || containerNames[name] || len(c) != 2 || len(mounts) == 0 {
-			reasons = append(reasons, "filesystem patch requires unique named containers with volume mounts only")
+		if name == "" || containerNames[name] || len(mounts) == 0 {
+			reasons = append(reasons, "filesystem patch requires unique named containers with volume mounts")
+		}
+		for key := range c {
+			if !allowedContainerFields[key] {
+				reasons = append(reasons, "filesystem patch contains unsupported container field "+key)
+			}
 		}
 		containerNames[name] = true
 		mountPaths := map[string]bool{}

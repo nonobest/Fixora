@@ -8,7 +8,7 @@ section: reference
 
 # Common repairs across workload types
 
-**Upcoming controller parity checkpoint**, reviewed 2026-10-05. Fixora uses the same evidence-driven image, resource, ConfigMap reference, network probe, ephemeral cache, and approved connection repair families across Pod, Deployment, StatefulSet, DaemonSet, ReplicaSet, Job, and CronJob template shapes. AI proposals are validated by their changed fields, independently of the finding category. This extends proposal coverage; it does not establish that every failure is automatically repairable.
+**Implemented on current main; not all of this is in the v0.8.1 release.** Fixora uses the same evidence-driven image, resource, ConfigMap reference, network probe, ephemeral cache, and approved connection repair families across Pod, Deployment, StatefulSet, DaemonSet, ReplicaSet, Job, and CronJob template shapes. AI proposals are validated by their changed fields, independently of the finding category. This extends proposal coverage; it does not establish that every failure is automatically repairable.
 
 Without AI, Fixora reports observed causes and can infer a concrete repair when sufficient evidence establishes the intended change. With `--ai`, a workload-specific model patch must pass live identity/container checks, the strategy allowlist, and shadow verification. A narrative, guessed command, or confidence score alone cannot enable delivery. An intended connection source must be named by the operator on the owning workload; discovering a ready database Service does not establish intent.
 
@@ -42,11 +42,11 @@ Structured shadow delivery results distinguish shadow verification from live ver
 
 Unit coverage includes seven template envelopes, malformed/ambiguous shape rejection, dynamic AI candidates for five common field families, approved connection inference across all seven kinds, immutable-target/source-review policies, owner identity checks, Pod readiness/runtime images, controller readback, CronJob future verification, and coordinated-delivery refusal. Existing Deployment demo regressions remain part of the suite.
 
-Full unit and race tests, vet, the CLI build, and E2E compilation passed for this checkpoint. Cluster E2E execution and live EKS delivery are separate validation steps; compiling E2E tests does not establish that they ran on a cluster. Helm values/source mapping, combined dependency sandboxes and automatic batch replay remain subsequent roadmap work.
+The merged main branch passed the full Go unit suite, `go vet ./...`, and `go build ./...` on 2026-11-05. Cluster E2E execution and live EKS delivery are separate validation steps; compiling E2E tests does not establish that they ran on a cluster. Helm values mapping is implemented for supported image, resource, ConfigMap-reference, and probe changes. Combined dependency sandboxes, automatic Job/ReplicaSet replay, and future-run verification for CronJobs remain unsupported.
 
 ## Step 3: proof-bound repair policies
 
-The `codex/verification-policies` checkpoint adds three opt-in policies. A matching baseline expresses operator intent; Fixora also requires current causal evidence, a bound candidate, shadow verification and guarded live delivery. `--quick`, `--yes` and `--force-risky` cannot bypass these requirements. Serialized plans and AI output contain no usable proof or verification receipt.
+The current main implementation includes three opt-in repair policies. A matching baseline expresses operator intent; Fixora also requires current causal evidence, a bound candidate, shadow verification and guarded live delivery. `--quick`, `--yes` and `--force-risky` cannot bypass these requirements. Serialized plans and AI output contain no usable proof or verification receipt.
 
 | Policy | Authority and evidence | Limits |
 | --- | --- | --- |

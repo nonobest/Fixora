@@ -154,6 +154,50 @@ func TestBuildClonePlanRoutesCandidateAndPolicyToIsolatedNamespace(t *testing.T)
 	}
 }
 
+func TestBuildSameNamespaceClonePreservesPolicyAndDependencyReferences(t *testing.T) {
+	secretRef := &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "runtime"}, Key: "token"}
+	client := &kube.TypedClient{Clientset: fake.NewSimpleClientset(&appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "api", Namespace: "prod"},
+		Spec: appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{
+			ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"app": "api", "team": "payments"}},
+			Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "api", Image: "repo/api:v1", Env: []corev1.EnvVar{{Name: "TOKEN", ValueFrom: &corev1.EnvVarSource{SecretKeyRef: secretRef}}}}}},
+		}},
+	})}
+	req := Request{Namespace: "prod", Resource: "Deployment/api", SameNamespace: true, Patch: "spec:\n  template:\n    spec:\n      containers:\n      - name: api\n        image: repo/api:v2\n"}
+	plan, err := buildClonePlan(context.Background(), client, req, "12345678-1234-1234-1234-123456789abc", "prod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Clone.Namespace != "prod" || plan.Policy != nil {
+		t.Fatalf("same-namespace clone must use source namespace without adding a NetworkPolicy: pod=%q policy=%#v", plan.Clone.Namespace, plan.Policy)
+	}
+	if plan.Clone.Labels["app"] != "api" || plan.Clone.Labels["team"] != "payments" || plan.Clone.Labels[labelSession] == "" {
+		t.Fatalf("same-namespace clone must retain source selector labels and add ownership labels: %#v", plan.Clone.Labels)
+	}
+	if plan.Clone.Spec.Containers[0].Env[0].ValueFrom.SecretKeyRef.Name != "runtime" {
+		t.Fatal("same-namespace clone must retain the source Secret reference")
+	}
+}
+
+func TestBuildSameNamespaceDependencyCloneUsesNonControllerLabels(t *testing.T) {
+	client := &kube.TypedClient{Clientset: fake.NewSimpleClientset(&appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "api", Namespace: "prod"},
+		Spec: appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{
+			ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"app": "api", "team": "payments"}},
+			Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "api", Image: "repo/api:v1"}}},
+		}},
+	})}
+	plan := fix.Plan{Strategy: "env", Guardrails: []string{"operator-selected-connection-target", "shadow-required"}}
+	req := Request{Namespace: "prod", Resource: "Deployment/api", SameNamespace: true, Plan: plan, Patch: "spec:\n  template:\n    spec:\n      containers:\n      - name: api\n        env:\n        - name: DB_HOST\n          value: postgres-svc\n"}
+	clone, err := buildClonePlan(context.Background(), client, req, "12345678-1234-1234-1234-123456789abc", "prod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := clone.Clone.Labels["app"]; exists || clone.Clone.Labels[labelSession] == "" || clone.Clone.Labels[labelSandbox] != "true" {
+		t.Fatalf("dependency clone must not match the source workload selector: %#v", clone.Clone.Labels)
+	}
+}
+
 func TestApplyWorkloadPatchProjectsTemplateSpecIntoPod(t *testing.T) {
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: "api", Namespace: "prod"},

@@ -3,8 +3,11 @@ package shadow
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/netip"
+	"os"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -20,10 +23,26 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
-	"regexp"
+	"k8s.io/apimachinery/pkg/util/intstr"
 )
 
 var pinnedImageDigest = regexp.MustCompile(`^.+@sha256:[0-9a-f]{64}$`)
+
+// defaultProbeImage is the published, fixed-function probe image for source
+// builds. Release builds embed the digest published alongside that release.
+const defaultProbeImage = "ghcr.io/baka126/fixora-service-probe@sha256:ae22319b14ffbec94049e5ad39c212eacf14a63187287821b67c584c5f690dc5"
+
+var releaseProbeImage string
+
+func configuredProbeImage() string {
+	if image := strings.TrimSpace(os.Getenv("FIXORA_SHADOW_PROBE_IMAGE")); image != "" {
+		return image
+	}
+	if image := strings.TrimSpace(releaseProbeImage); image != "" {
+		return image
+	}
+	return defaultProbeImage
+}
 
 func validateProbeImage(image string) error {
 	image = strings.TrimSpace(image)
@@ -179,6 +198,15 @@ func proveNetworkPolicy(ctx context.Context, c *kube.TypedClient, sandbox *corev
 			report.Summary = failure.Error()
 		}
 	}()
+	if c == nil || c.Clientset == nil {
+		return report, gateFailure{VerificationBlocked, fmt.Errorf("typed Kubernetes client is unavailable for NetworkPolicy proof")}
+	}
+	if sandbox == nil || sandbox.UID == "" || !isShadowObject(sandbox.Labels) {
+		return report, gateFailure{VerificationBlocked, fmt.Errorf("sandbox namespace ownership could not be proven")}
+	}
+	if policy == nil || strings.TrimSpace(session) == "" || strings.TrimSpace(image) == "" {
+		return report, gateFailure{VerificationBlocked, fmt.Errorf("NetworkPolicy proof inputs are incomplete")}
+	}
 	gateCtx, cancel := context.WithTimeout(ctx, 75*time.Second)
 	defer cancel()
 	if c.Discovery == nil {
@@ -194,9 +222,6 @@ func proveNetworkPolicy(ctx context.Context, c *kube.TypedClient, sandbox *corev
 	}
 	if len(active) != 0 {
 		return report, gateFailure{VerificationBlocked, fmt.Errorf("active nonstandard or cluster-wide NetworkPolicies can affect isolation: %s", strings.Join(active, ", "))}
-	}
-	if sandbox == nil || sandbox.UID == "" || !isShadowObject(sandbox.Labels) {
-		return report, gateFailure{VerificationBlocked, fmt.Errorf("sandbox namespace ownership could not be proven")}
 	}
 	preexisting, err := c.Clientset.NetworkingV1().NetworkPolicies(sandbox.Name).List(gateCtx, metav1.ListOptions{})
 	if err != nil {
@@ -251,6 +276,21 @@ func proveNetworkPolicy(ctx context.Context, c *kube.TypedClient, sandbox *corev
 	if len(active) != 0 {
 		return report, gateFailure{VerificationBlocked, fmt.Errorf("active nonstandard NetworkPolicies affect witness namespaces: %s", strings.Join(active, ", "))}
 	}
+	// Establish explicit positive connectivity policies before creating Pods.
+	// This works with CNI implementations that start unselected Pods in default
+	// deny mode (including EKS VPC CNI strict mode), while the later negative
+	// controls still prove that Fixora's sandbox deny policy is enforced.
+	allowSandbox, err := c.CreateNetworkPolicy(gateCtx, isolationAllowPolicy(sandbox.Name, session))
+	if err != nil {
+		return report, gateFailure{VerificationBlocked, fmt.Errorf("create sandbox positive-control NetworkPolicy: %w", err)}
+	}
+	allowWitness, err := c.CreateNetworkPolicy(gateCtx, isolationAllowPolicy(witness.Name, session))
+	if err != nil {
+		return report, gateFailure{VerificationBlocked, fmt.Errorf("create witness positive-control NetworkPolicy: %w", err)}
+	}
+	if allowSandbox.UID == "" || allowWitness.UID == "" {
+		return report, gateFailure{VerificationBlocked, fmt.Errorf("API server did not return positive-control NetworkPolicy identities")}
+	}
 	listenerSandbox := isolationListenerPod(sandbox.Name, session, image)
 	listenerWitness := isolationListenerPod(witness.Name, session, image)
 	listenerSandbox, err = c.CreatePod(gateCtx, listenerSandbox)
@@ -267,18 +307,26 @@ func proveNetworkPolicy(ctx context.Context, c *kube.TypedClient, sandbox *corev
 	if err = waitPodReady(gateCtx, c, listenerWitness); err != nil {
 		return report, gateFailure{VerificationInconclusive, fmt.Errorf("external NetworkPolicy witness did not become ready: %w", err)}
 	}
-	if err = runIsolationProbe(gateCtx, c, sandbox.Name, session, image, listenerWitness, true); err != nil {
-		return report, gateFailure{VerificationInconclusive, fmt.Errorf("positive sandbox egress control failed: %w", err)}
+	if err = runIsolationProbeWithRetry(gateCtx, c, sandbox.Name, session, image, listenerWitness); err != nil {
+		return report, gateFailure{VerificationInconclusive, fmt.Errorf("positive sandbox egress control failed before Fixora's deny policy was installed; check CNI policy mode, cluster-wide policy, and pod security-group rules: %w", err)}
 	}
-	if err = runIsolationProbe(gateCtx, c, witness.Name, session, image, listenerSandbox, true); err != nil {
-		return report, gateFailure{VerificationInconclusive, fmt.Errorf("positive sandbox ingress control failed: %w", err)}
+	if err = runIsolationProbeWithRetry(gateCtx, c, witness.Name, session, image, listenerSandbox); err != nil {
+		return report, gateFailure{VerificationInconclusive, fmt.Errorf("positive sandbox ingress control failed before Fixora's deny policy was installed; check CNI policy mode, cluster-wide policy, and pod security-group rules: %w", err)}
 	}
-	report.Checks = append(report.Checks, "unrestricted sandbox egress and ingress controls passed")
+	report.Checks = append(report.Checks, "explicit-allow positive egress and ingress controls passed")
 	createdPolicy, createErr := c.CreateNetworkPolicy(gateCtx, policy)
 	if createErr != nil {
 		return report, gateFailure{VerificationBlocked, fmt.Errorf("create default-deny sandbox NetworkPolicy: %w", createErr)}
 	}
 	*policy = *createdPolicy.DeepCopy()
+	if err = deleteOwnedNetworkPolicy(gateCtx, c, allowSandbox); err != nil {
+		return report, gateFailure{VerificationBlocked, fmt.Errorf("remove sandbox positive-control NetworkPolicy: %w", err)}
+	}
+	// Keep the witness namespace explicitly allowed so the negative probes can
+	// attribute a failed connection to the sandbox's deny policy.
+	if err = ensureOwnedNetworkPolicy(gateCtx, c, allowWitness); err != nil {
+		return report, gateFailure{VerificationBlocked, fmt.Errorf("witness positive-control NetworkPolicy changed: %w", err)}
+	}
 	if err = runIsolationProbe(gateCtx, c, sandbox.Name, session, image, listenerWitness, false); err != nil {
 		return report, gateFailure{VerificationBlocked, fmt.Errorf("sandbox egress deny control was inconclusive: %w", err)}
 	}
@@ -304,8 +352,81 @@ func proveNetworkPolicy(ctx context.Context, c *kube.TypedClient, sandbox *corev
 	return report, nil
 }
 
+func isolationAllowPolicy(namespace, session string) *networkingv1.NetworkPolicy {
+	return &networkingv1.NetworkPolicy{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "fixora-positive-control",
+			Namespace: namespace,
+			Labels:    map[string]string{labelSandbox: "true", labelSession: session},
+		},
+		Spec: networkingv1.NetworkPolicySpec{
+			PodSelector: metav1.LabelSelector{MatchLabels: map[string]string{labelSession: session}},
+			PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress, networkingv1.PolicyTypeEgress},
+			Ingress:     []networkingv1.NetworkPolicyIngressRule{{}},
+			Egress:      []networkingv1.NetworkPolicyEgressRule{{}},
+		},
+	}
+}
+
+func deleteOwnedNetworkPolicy(ctx context.Context, c *kube.TypedClient, expected *networkingv1.NetworkPolicy) error {
+	if c == nil || c.Clientset == nil || expected == nil || expected.UID == "" || !isShadowObject(expected.Labels) {
+		return fmt.Errorf("positive-control NetworkPolicy identity is incomplete")
+	}
+	policies := c.Clientset.NetworkingV1().NetworkPolicies(expected.Namespace)
+	current, err := policies.Get(ctx, expected.Name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if current.UID != expected.UID || current.Labels[labelSandbox] != "true" || current.Labels[labelSession] != expected.Labels[labelSession] || !apiequality.Semantic.DeepEqual(current.Spec, expected.Spec) {
+		return fmt.Errorf("positive-control NetworkPolicy ownership or UID changed")
+	}
+	uid := current.UID
+	if err := policies.Delete(ctx, current.Name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}}); err != nil && !apierrors.IsNotFound(err) {
+		return err
+	}
+	for {
+		_, err := policies.Get(ctx, current.Name, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("positive-control NetworkPolicy deletion did not complete before timeout")
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+func ensureOwnedNetworkPolicy(ctx context.Context, c *kube.TypedClient, expected *networkingv1.NetworkPolicy) error {
+	if c == nil || c.Clientset == nil || expected == nil || expected.UID == "" || !isShadowObject(expected.Labels) {
+		return fmt.Errorf("positive-control NetworkPolicy identity is incomplete")
+	}
+	current, err := c.Clientset.NetworkingV1().NetworkPolicies(expected.Namespace).Get(ctx, expected.Name, metav1.GetOptions{})
+	if err != nil {
+		return err
+	}
+	if current.UID != expected.UID || current.Labels[labelSandbox] != "true" || current.Labels[labelSession] != expected.Labels[labelSession] || !apiequality.Semantic.DeepEqual(current.Spec, expected.Spec) {
+		return fmt.Errorf("positive-control NetworkPolicy ownership or UID changed")
+	}
+	return nil
+}
+
 func isolationListenerPod(namespace, session, image string) *corev1.Pod {
-	return isolationPod(namespace, "listener", session, image, []string{"--listen"}, []corev1.ContainerPort{{Name: "probe", ContainerPort: serviceprobe.IsolationListenerPort, Protocol: corev1.ProtocolTCP}})
+	pod := isolationPod(namespace, "listener", session, image, []string{"--listen"}, []corev1.ContainerPort{{Name: "probe", ContainerPort: serviceprobe.IsolationListenerPort, Protocol: corev1.ProtocolTCP}})
+	pod.Spec.Containers[0].ReadinessProbe = &corev1.Probe{
+		ProbeHandler:     corev1.ProbeHandler{TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromInt(int(serviceprobe.IsolationListenerPort))}},
+		PeriodSeconds:    1,
+		TimeoutSeconds:   1,
+		FailureThreshold: 25,
+		SuccessThreshold: 1,
+	}
+	return pod
 }
 
 func isolationPod(namespace, role, session, image string, args []string, ports []corev1.ContainerPort) *corev1.Pod {
@@ -324,7 +445,10 @@ func isolationPod(namespace, role, session, image string, args []string, ports [
 			ActiveDeadlineSeconds:        &deadline,
 			AutomountServiceAccountToken: &falseValue,
 			EnableServiceLinks:           &falseValue,
-			DNSPolicy:                    corev1.DNSNone,
+			// The probe addresses targets by parsed IP, so it does not need
+			// cluster DNS. DNSDefault avoids DNSPolicy=None's required dnsConfig
+			// while keeping these controls independent of cluster DNS service.
+			DNSPolicy: corev1.DNSDefault,
 			Containers: []corev1.Container{{
 				Name: "probe", Image: image, ImagePullPolicy: corev1.PullIfNotPresent, Args: args, Ports: ports,
 				SecurityContext: &corev1.SecurityContext{RunAsNonRoot: &trueValue, RunAsUser: &user, AllowPrivilegeEscalation: &falseValue, ReadOnlyRootFilesystem: &trueValue, Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}}, SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}},
@@ -336,6 +460,36 @@ func isolationPod(namespace, role, session, image string, args []string, ports [
 
 func runIsolationProbe(ctx context.Context, c *kube.TypedClient, namespace, session, image string, target *corev1.Pod, expectConnect bool) error {
 	return runIsolationProbeScoped(ctx, c, namespace, session, image, target, expectConnect, false)
+}
+
+type isolationProbeMismatch struct {
+	message string
+}
+
+func (e isolationProbeMismatch) Error() string { return e.message }
+
+func runIsolationProbeWithRetry(ctx context.Context, c *kube.TypedClient, namespace, session, image string, target *corev1.Pod) error {
+	const maxAttempts = 3
+	var lastErr error
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		lastErr = runIsolationProbe(ctx, c, namespace, session, image, target, true)
+		if lastErr == nil {
+			return nil
+		}
+		var mismatch isolationProbeMismatch
+		if !errors.As(lastErr, &mismatch) {
+			return lastErr
+		}
+		if attempt == maxAttempts {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("positive TCP control retry interrupted: %w", ctx.Err())
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+	return fmt.Errorf("positive TCP connectivity did not become stable after %d attempts: %w", maxAttempts, lastErr)
 }
 
 func runIsolationProbeScoped(ctx context.Context, c *kube.TypedClient, namespace, session, image string, target *corev1.Pod, expectConnect, graphOrigin bool) error {
@@ -355,24 +509,84 @@ func runIsolationProbeScoped(ctx context.Context, c *kube.TypedClient, namespace
 	}
 	created, err := c.CreatePod(ctx, client)
 	if err != nil {
+		// A timed-out create can succeed at the API server even when the client
+		// never receives its response. Look up the deterministic, session-owned
+		// name with an independent cleanup context and remove it if ownership
+		// markers still match.
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		existing, getErr := c.GetTypedPod(cleanupCtx, namespace, client.Name)
+		if getErr == nil {
+			if !isShadowObject(existing.Labels) || existing.Labels[labelSession] != session || existing.Labels["fixora.io/control"] != "probe" {
+				return fmt.Errorf("create control probe failed and the object at its generated name could not be proven to belong to this run")
+			}
+			if cleanupErr := deleteOwnedPod(cleanupCtx, c, existing); cleanupErr != nil {
+				return fmt.Errorf("create control probe: %v; cleanup after ambiguous create failed: %w", err, cleanupErr)
+			}
+		} else if !apierrors.IsNotFound(getErr) {
+			return fmt.Errorf("create control probe: %v; cleanup after ambiguous create could not be checked: %w", err, getErr)
+		}
 		return fmt.Errorf("create control probe: %w", err)
 	}
 	exitCode, waitErr := waitPodExit(ctx, c, created)
-	deleteErr := deleteOwnedPod(ctx, c, created)
+	connected := exitCode == 0
+	diagnostic := ""
+	if waitErr == nil && connected != expectConnect {
+		diagnostic = isolationProbeDiagnostic(ctx, c, namespace, created.Name)
+	}
+	// Verification may have timed out or been cancelled. Cleanup must outlive
+	// that context so a failed control never strands its temporary Pod.
+	cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	deleteErr := deleteOwnedPod(cleanupCtx, c, created)
+	cleanupCancel()
 	if waitErr != nil {
+		if deleteErr != nil {
+			return fmt.Errorf("%w; cleanup of temporary control Pod failed: %v", waitErr, deleteErr)
+		}
 		return waitErr
 	}
 	if deleteErr != nil {
-		return deleteErr
+		return fmt.Errorf("cleanup of temporary control Pod failed: %w", deleteErr)
 	}
-	connected := exitCode == 0
 	if connected != expectConnect {
 		if expectConnect {
-			return fmt.Errorf("expected TCP connectivity, probe exited %d", exitCode)
+			message := fmt.Sprintf("expected TCP connectivity, probe exited %d", exitCode)
+			if diagnostic != "" {
+				message += ": " + diagnostic
+			}
+			return isolationProbeMismatch{message: message}
 		}
-		return fmt.Errorf("TCP connectivity still works after default-deny policy")
+		return isolationProbeMismatch{message: "TCP connectivity still works after default-deny policy"}
 	}
 	return nil
+}
+
+func isolationProbeDiagnostic(ctx context.Context, c *kube.TypedClient, namespace, pod string) string {
+	if c == nil {
+		return ""
+	}
+	logs, err := c.Logs(ctx, namespace, pod, false)
+	if err != nil {
+		return ""
+	}
+	return isolationProbeDiagnosticFromLogs(logs)
+}
+
+func isolationProbeDiagnosticFromLogs(logs string) string {
+	line := strings.SplitN(strings.TrimSpace(logs), "\n", 2)[0]
+	var result serviceprobe.Result
+	if err := json.Unmarshal([]byte(line), &result); err != nil {
+		return ""
+	}
+	for _, check := range result.Checks {
+		switch check.Error {
+		case "TCP connection failed":
+			return "TCP connection to the listener failed"
+		case "not every destination satisfied the verification contract":
+			return "TCP verification contract failed"
+		}
+	}
+	return ""
 }
 
 func waitPodReady(ctx context.Context, c *kube.TypedClient, pod *corev1.Pod) error {
@@ -415,6 +629,9 @@ func waitPodExit(ctx context.Context, c *kube.TypedClient, pod *corev1.Pod) (int
 }
 
 func deleteOwnedPod(ctx context.Context, c *kube.TypedClient, pod *corev1.Pod) error {
+	if c == nil || c.Clientset == nil || pod == nil || (pod.UID == "" && !isShadowObject(pod.Labels)) {
+		return fmt.Errorf("shadow Pod ownership markers are incomplete")
+	}
 	current, err := c.GetTypedPod(ctx, pod.Namespace, pod.Name)
 	if apierrors.IsNotFound(err) {
 		return nil
@@ -422,7 +639,7 @@ func deleteOwnedPod(ctx context.Context, c *kube.TypedClient, pod *corev1.Pod) e
 	if err != nil {
 		return err
 	}
-	if current.UID == "" || current.UID != pod.UID || current.Labels[labelSandbox] != "true" || current.Labels[labelSession] != pod.Labels[labelSession] {
+	if current.UID == "" || (pod.UID != "" && current.UID != pod.UID) || (pod.UID == "" && (!isShadowObject(current.Labels) || current.Labels[labelSession] != pod.Labels[labelSession])) {
 		return fmt.Errorf("ownership markers did not match")
 	}
 	if err := c.DeletePodUID(ctx, current.Namespace, current.Name, types.UID(current.UID)); err != nil && !apierrors.IsNotFound(err) {

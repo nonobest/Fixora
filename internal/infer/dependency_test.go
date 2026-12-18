@@ -65,6 +65,23 @@ func TestDependencyInferrerUsesApprovedReadyService(t *testing.T) {
 		t.Fatalf("expected eligible connection env patch: %+v", p)
 	}
 }
+
+func TestValidateConnectionTargetRequiresOneReadyServiceEndpoint(t *testing.T) {
+	r, _ := depFixture(t)
+	if err := ValidateConnectionTarget(context.Background(), r, "demo", "database", "5432"); err != nil {
+		t.Fatalf("ready in-namespace endpoint should validate: %v", err)
+	}
+	if err := ValidateConnectionTarget(context.Background(), r, "demo", "database", "5433"); err == nil {
+		t.Fatal("service port without a ready endpoint should be rejected")
+	}
+	if err := ValidateConnectionTarget(context.Background(), r, "demo", "database.other.svc.cluster.local", "5432"); err == nil {
+		t.Fatal("cross-namespace target should be rejected")
+	}
+	r.slices[0]["endpoints"].([]any)[0].(map[string]any)["conditions"].(map[string]any)["ready"] = false
+	if err := ValidateConnectionTarget(context.Background(), r, "demo", "database", "5432"); err == nil {
+		t.Fatal("Service without ready endpoints should be rejected")
+	}
+}
 func TestDependencyInferrerDeclinesUnprovenConnection(t *testing.T) {
 	for _, scenario := range []string{"missing-annotation", "wrong-pod", "wrong-owner", "different-template", "wrong-configmap-namespace", "external-host", "wrong-port", "unready-endpoints", "other-service-endpoints", "wrong-endpoint-port", "missing-logs", "ready-pod", "secret-env", "already-correct"} {
 		t.Run(scenario, func(t *testing.T) {

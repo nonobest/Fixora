@@ -10,12 +10,13 @@ import (
 
 type mockAI struct {
 	patch   string
+	summary string
 	finding analyzer.Finding
 }
 
 func (m *mockAI) Explain(ctx context.Context, finding analyzer.Finding) (*analyzer.AIResult, error) {
 	m.finding = finding
-	return &analyzer.AIResult{RecommendedFix: m.patch}, nil
+	return &analyzer.AIResult{Summary: m.summary, RecommendedFix: m.patch}, nil
 }
 
 const originalImagePatch = `spec:
@@ -40,6 +41,54 @@ func TestRevisePatchAcceptsValidImageOnlyPatch(t *testing.T) {
 	}
 	if !ok || !strings.Contains(revised, "repo/app:v2") {
 		t.Fatalf("expected accepted revision, got ok=%t patch=%s", ok, revised)
+	}
+}
+
+func TestRevisePatchUsesFailureEventsForInconclusiveDynamicCandidate(t *testing.T) {
+	patch := `spec:
+  template:
+    spec:
+      containers:
+      - name: app
+        image: repo/app:v2
+`
+	mock := &mockAI{summary: "The candidate is blocked while mounting the cache volume.", patch: `spec:
+  template:
+    spec:
+      containers:
+      - name: app
+        image: repo/app:v2
+        workingDir: /srv/app
+`}
+	attempt := Attempt{Number: 1, Phase: "Pending", ExitReason: "ContainerCreating", Inconclusive: true,
+		Message: "candidate did not reach Running before the startup allowance ended: FailedMount",
+		Events:  []string{"Warning FailedMount: volume permission setup failed"}}
+	revised, ok, diagnosis, err := revisePatchWithDiagnosis(context.Background(), mock, patch, "image", attempt, true)
+	if err != nil || !ok || !strings.Contains(revised, "workingDir: /srv/app") {
+		t.Fatalf("inconclusive attempt should allow a validated dynamic revision when evidence supports one: ok=%t err=%v patch=%s", ok, err, revised)
+	}
+	if !strings.Contains(mock.finding.Summary, "FailedMount") {
+		t.Fatalf("AI diagnosis omitted the attempt summary: %#v", mock.finding)
+	}
+	if !strings.Contains(diagnosis, "mounting the cache volume") {
+		t.Fatalf("AI failure diagnosis was not retained: %q", diagnosis)
+	}
+	foundEvent := false
+	for _, evidence := range mock.finding.Evidence {
+		if evidence.Label == "Event" && strings.Contains(evidence.Value, "FailedMount") {
+			foundEvent = true
+		}
+	}
+	if !foundEvent {
+		t.Fatalf("AI diagnosis omitted candidate events: %#v", mock.finding.Evidence)
+	}
+}
+
+func TestDedicatedRepairKeepsAIUnableToChangeTheReviewedPolicyPatch(t *testing.T) {
+	mock := &mockAI{summary: "The startup baseline did not remain healthy.", patch: originalImagePatch}
+	revised, ok, diagnosis, err := revisePatchWithDiagnosis(context.Background(), mock, originalImagePatch, "restore-command", Attempt{Message: "baseline witness failed"}, true)
+	if err == nil || ok || revised != originalImagePatch || !strings.Contains(diagnosis, "startup baseline") {
+		t.Fatalf("dedicated policy patch should retain AI diagnosis while refusing revision: revised=%q ok=%t diagnosis=%q err=%v", revised, ok, diagnosis, err)
 	}
 }
 

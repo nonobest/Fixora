@@ -45,7 +45,13 @@ Fixora also keeps a small local history for the same cluster and workload. After
 
 ## Interactive or scripted
 
-Run `fix` without a resource for a guided terminal flow in v0.8.0. For scripts, name the target and provide explicit values; inspect structured output and require your own approval before a write. Bare `kubectl fixora` opens the older dashboard in v0.8.0; the new no-argument chooser is **Upcoming** on [the development branch](https://github.com/baka126/fixora-cli/tree/codex/production-hardening).
+For a guided fix, run one command with the workload and namespace. Fixora uses AI when configured, then asks whether to run isolated shadow verification. The shadow check creates temporary test pods and uses Fixora's probe to verify NetworkPolicy isolation. If skipped, Fixora saves an unverified patch for review; cluster delivery remains unavailable until verification passes.
+
+```bash
+kubectl fixora fix deployment/api -n prod
+```
+
+For scripts, use `--preview` or `-o json`, and explicitly select verification and delivery behavior. Bare `kubectl fixora` opens the interactive command chooser.
 
 ## Try a disposable demo
 
@@ -61,7 +67,7 @@ kubectl fixora demo oom --yes
 
 ## Ask a follow-up and resume an incident
 
-Use `ask` to investigate Kubernetes resources and analyzer findings in natural language. Fixora chooses relevant analyzers from the question, broadens once if the inferred scan is inconclusive, and adds registry-wide, allow-listed summaries for live resources while preserving their namespace and identity. The summaries include selected operational facts such as readiness, workload images and resource requests, Service and route references, storage state, scaling bounds, policy report counts, and operator progression. Unknown fields and unavailable optional CRDs remain unknown; Fixora does not send raw objects to fill gaps. A repair preview still requires one exact target. Ask sends bounded, redacted evidence to the configured AI provider and saves a short local session summary so you can continue in a later command:
+Use `ask` to investigate Kubernetes resources and analyzer findings in natural language. By default, it scans all namespaces; use `-n <namespace>` to narrow scope. Include workload and namespace names in the request to help Fixora resolve the exact live target. In an interactive terminal, Ask stays open for follow-up questions; type `/done` to finish. The conversation is saved locally and can be resumed with its session ID. Fixora chooses relevant analyzers from the question, broadens once if the inferred scan is inconclusive, and adds registry-wide, allow-listed summaries for live resources while preserving their namespace and identity. The summaries include selected operational facts such as readiness, workload images and resource requests, Service and route references, storage state, scaling bounds, policy report counts, and operator progression. Unknown fields and unavailable optional CRDs remain unknown; Fixora does not send raw objects to fill gaps. A repair preview still requires one exact target. Ask sends bounded, redacted evidence to the configured AI provider and saves a short local session summary so you can continue in a later command:
 
 **Effect:** Reads scoped cluster evidence and may read bounded logs, sends bounded redacted context to the configured AI provider, and stores a local session summary. These questions do not apply cluster changes.
 

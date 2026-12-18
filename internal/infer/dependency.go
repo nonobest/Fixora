@@ -225,6 +225,53 @@ func dependencyServiceHost(host, namespace string) (string, bool) {
 	return "", false
 }
 
+// ValidateConnectionTarget confirms that an operator-selected host and port
+// identify exactly one ready TCP Service endpoint in the workload namespace.
+// Callers can then build a preview patch without assuming that an arbitrary
+// same-namespace Service is the intended database.
+func ValidateConnectionTarget(ctx context.Context, r kubeReader, namespace, host, portText string) error {
+	if r == nil || namespace == "" {
+		return fmt.Errorf("Kubernetes resource access is required to validate the connection target")
+	}
+	serviceName, ok := dependencyServiceHost(host, namespace)
+	if !ok {
+		return fmt.Errorf("connection host must identify a DNS Service in namespace %s", namespace)
+	}
+	port, err := strconv.Atoi(portText)
+	if err != nil || port < 1 || port > 65535 || strconv.Itoa(port) != portText {
+		return fmt.Errorf("connection port must be a numeric TCP port from 1 to 65535")
+	}
+	var service struct {
+		Metadata kube.ObjectMeta `json:"metadata"`
+		Spec     struct {
+			Type  string           `json:"type"`
+			Ports []dependencyPort `json:"ports"`
+		} `json:"spec"`
+	}
+	if !dependencyRead(ctx, r, namespace, "service/"+serviceName, &service) || service.Metadata.Name != serviceName || service.Metadata.Namespace != namespace || service.Spec.Type == "ExternalName" {
+		return fmt.Errorf("Service %s could not be validated in namespace %s", serviceName, namespace)
+	}
+	var target dependencyPort
+	matched := 0
+	for _, candidate := range service.Spec.Ports {
+		if candidate.Port == port && (candidate.Protocol == "" || candidate.Protocol == "TCP") {
+			target = candidate
+			matched++
+		}
+	}
+	if matched != 1 {
+		return fmt.Errorf("Service %s must expose exactly one TCP port %d", serviceName, port)
+	}
+	slices, err := r.GetResourceItems(ctx, namespace, false, "endpointslices.discovery.k8s.io")
+	if err != nil {
+		return fmt.Errorf("read ready endpoints for Service %s: %w", serviceName, err)
+	}
+	if !dependencyReadyEndpoint(slices, namespace, serviceName, target) {
+		return fmt.Errorf("Service %s has no verified ready endpoint for TCP port %d", serviceName, port)
+	}
+	return nil
+}
+
 type dependencyPort struct {
 	Name       string `json:"name"`
 	Protocol   string `json:"protocol"`

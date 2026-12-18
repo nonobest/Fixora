@@ -16,9 +16,9 @@ snapshot the e2e scenario suites run against.
   dependency) pinned to `public.ecr.aws/docker/library/busybox:1.36`;
   security uses `public.ecr.aws/docker/library/alpine:3.20`. These pull fast
   and reliably on kind.
-- oomkilled keeps `polinux/stress` and probe keeps `python:3.9-slim` — they
-  need the real runtime to reach their failure state; only the non-blocking
-  delivery job runs them.
+- oomkilled uses BusyBox to write 64Mi into a memory-backed emptyDir under a 32Mi limit, then sleeps. This provides an observable allocation and a stable healthy state after right-sizing.
+- probe keeps `python:3.9-slim` to serve its test HTTP endpoint.
+- security writes a transient cache file under a read-only root filesystem. Fixora can mount a writable emptyDir there while preserving its non-root controls.
 
 ## Re-syncing
 

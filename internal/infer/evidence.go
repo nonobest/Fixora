@@ -29,6 +29,9 @@ func ContainerName(f analyzer.Finding) string {
 	if failing != "" {
 		return failing
 	}
+	if name := strings.TrimSpace(EvidenceValue(f, "Probe container")); name != "" {
+		return name
+	}
 	const prefix = "container image "
 	for _, evidence := range f.Evidence {
 		if strings.HasPrefix(strings.ToLower(evidence.Label), prefix) {

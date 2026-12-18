@@ -13,11 +13,7 @@ func executeNoArgs(interactive bool, in io.Reader, stdout, stderr io.Writer) int
 		printHelp(stdout)
 		return 0
 	}
-	command := chooseStartCommand(in, stdout)
-	if command == "" {
-		return 0
-	}
-	return Execute([]string{command}, stdout, stderr)
+	return Execute([]string{"ask"}, stdout, stderr)
 }
 
 func chooseStartCommand(in io.Reader, out io.Writer) string {

@@ -1,6 +1,9 @@
 package shadow
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestValidateCandidatePatchRejectsInjectedFields(t *testing.T) {
 	good := `apiVersion: apps/v1
@@ -98,6 +101,34 @@ spec:
 `
 	if err := ValidateCandidatePatch(noImage, "image", "Deployment/api", "prod"); err == nil {
 		t.Fatal("image strategy without image accepted")
+	}
+}
+
+func TestValidateDynamicCandidateCombinesSafeFieldsAndRejectsUnsafeFields(t *testing.T) {
+	valid := `apiVersion: apps/v1
+kind: Deployment
+metadata: {name: api, namespace: prod}
+spec:
+  template:
+    spec:
+      containers:
+      - name: api
+        image: ghcr.io/acme/api:v2
+        command: ["/app/server"]
+        workingDir: "/app"
+        readinessProbe:
+          httpGet: {path: /health, port: 8080}
+`
+	if err := ValidateCandidatePatch(valid, "dynamic", "Deployment/api", "prod"); err != nil {
+		t.Fatalf("combined safe candidate rejected: %v", err)
+	}
+	unsafe := strings.Replace(valid, "readinessProbe:", "securityContext:\n          privileged: true\n        readinessProbe:", 1)
+	if err := ValidateCandidatePatch(unsafe, "dynamic", "Deployment/api", "prod"); err == nil {
+		t.Fatal("privileged dynamic candidate accepted")
+	}
+	invalidRuntime := strings.Replace(valid, `command: ["/app/server"]`, `command: [""]`, 1)
+	if err := ValidateCandidatePatch(invalidRuntime, "dynamic", "Deployment/api", "prod"); err == nil {
+		t.Fatal("dynamic command with an empty argument passed its registered shape validator")
 	}
 }
 

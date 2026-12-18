@@ -11,16 +11,32 @@ import (
 func printCommandHelp(w io.Writer, command string) bool {
 	var help string
 	switch command {
-	case "mcp":
-		help = `Usage: kubectl fixora mcp setup <claude-code|gemini-cli> [--scope user|project] [--context NAME] [-n NAMESPACE] [--apply]
+	case "helm":
+		help = `Usage: kubectl fixora helm compare <kind/name> -n namespace [flags]
 
-Print a host-native command to register Fixora's local MCP server. --apply
-runs the selected CLI and updates its MCP configuration. The AI host uses its
-own sign-in; Fixora does not receive the host's subscription credentials.
+Compare a live workload with its published Helm chart and suggest a repair.
+Fixora reads installed release values when available and also checks chart defaults.
+This command downloads and renders the chart locally. It makes no cluster changes.
 
 Examples:
-  kubectl fixora mcp setup claude-code
-  kubectl fixora mcp setup gemini-cli --context staging -n payments --apply
+  kubectl fixora helm compare deployment/api -n payments
+  kubectl fixora helm compare deployment/api -n payments --chart-name myapp --chart-version 1.2.3 --chart-repo https://charts.example.org
+
+Use --helm-release NAME if the release is unknown, --chart-defaults-only to skip
+reading release values, --no-ai to skip the AI summary, or -o json for full output.
+`
+	case "mcp":
+		help = `Usage: kubectl fixora mcp setup <claude-code|antigravity|codex> [--scope user|project] [--context NAME] [-n NAMESPACE] [--kubeconfig PATH] [--aws-profile PROFILE] [--apply]
+
+Print host-native setup instructions to register Fixora's local MCP server.
+--apply updates the host's MCP configuration. The AI host uses its own sign-in;
+Fixora does not receive the host's subscription credentials.
+
+Examples:
+  kubectl fixora mcp setup claude-code --aws-profile fixora
+  kubectl fixora mcp setup codex --kubeconfig ~/.kube/config --apply
+  kubectl fixora mcp setup antigravity --context staging -n payments --apply
+  kubectl fixora mcp setup codex --scope user --apply
 `
 	case "scan", "incidents":
 		help = `Usage: kubectl fixora scan [-A | -n namespace] [flags]
@@ -50,14 +66,25 @@ Useful flags: --context, --ai, --proof, -o json
        kubectl fixora ask --session ID <follow-up>
        kubectl fixora ask sessions list | delete <ID>
 
-Ask Kubernetes questions in natural language. Fixora selects relevant analyzers,
-then resolves the request to findings and live resource identities in scope. It
-answers with fresh, redacted incident evidence and broadens an inconclusive
-inferred scan once. Sessions can be resumed across commands. Repair requests only
-open the existing guarded fix preview; Ask never applies or delivers a repair.
+Ask Kubernetes questions in natural language. Ask scans all namespaces by
+default and selects relevant analyzers. Use -n to narrow the scan; workload and
+namespace names in the request help select the matching live target. Fixora then
+resolves the request to findings and live resource identities in scope. The AI
+can request a bounded sequence of read-only queries for resources, events,
+metrics, logs (enabled by default; use --include-logs=false to opt out), or Fixora analyzers; Fixora validates the
+scope and returns exact bounded results for the answer. In an interactive
+terminal, start Fixora without a command or enter a request directly at the
+root prompt. The latest saved conversation for the current cluster resumes
+automatically; live evidence is recollected for each turn. Type /done to finish.
+Sessions can also be resumed with --session. Repair requests only open the
+existing guarded fix preview; Ask never applies or delivers a repair.
 
 Examples:
-  kubectl fixora ask "why is the API crashing?" -n payments
+  kubectl fixora ask "why is Deployment/api crashing in namespace payments?"
+  kubectl fixora ask "what namespaces are in the cluster?"
+  kubectl fixora ask "list deployments in payments"
+  kubectl fixora ask "show the recent events for Deployment/api" -n payments
+  kubectl fixora ask "why is runtime-liveness restarting in fixora-ai-tests?"
   kubectl fixora ask --session a1b2c3d4e5f6 "what changed since last time?"
   kubectl fixora ask "preview a fix for the API" -n payments
   kubectl fixora ask sessions list

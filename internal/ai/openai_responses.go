@@ -64,6 +64,14 @@ func (a openAIResponsesAdapter) Explain(ctx context.Context, request Request) (*
 	if err != nil {
 		return nil, err
 	}
+	content, err := openAIResponsesOutputText(responseBody)
+	if err != nil {
+		return nil, err
+	}
+	return ValidateAIResult([]byte(content))
+}
+
+func openAIResponsesOutputText(responseBody []byte) (string, error) {
 	var decoded struct {
 		Status            string `json:"status"`
 		IncompleteDetails struct {
@@ -79,13 +87,16 @@ func (a openAIResponsesAdapter) Explain(ctx context.Context, request Request) (*
 		} `json:"output"`
 	}
 	if err := json.Unmarshal(responseBody, &decoded); err != nil {
-		return nil, &ProviderError{Kind: ErrorContract}
+		return "", contractError("Responses body was neither valid JSON nor recognized SSE")
 	}
 	if len(decoded.Error) > 0 && string(decoded.Error) != "null" {
-		return nil, providerErrorFromResponse(http.StatusBadRequest, 0, responseBody)
+		return "", providerErrorFromResponse(http.StatusBadRequest, 0, responseBody)
 	}
 	if decoded.Status == "incomplete" || decoded.IncompleteDetails.Reason != "" {
-		return nil, &ProviderError{Kind: ErrorIncomplete}
+		return "", &ProviderError{Kind: ErrorIncomplete}
+	}
+	if decoded.Status == "failed" {
+		return "", &ProviderError{Kind: ErrorProvider}
 	}
 	var content strings.Builder
 	refused := false
@@ -100,7 +111,7 @@ func (a openAIResponsesAdapter) Explain(ctx context.Context, request Request) (*
 		}
 	}
 	if refused {
-		return nil, &ProviderError{Kind: ErrorRefusal}
+		return "", &ProviderError{Kind: ErrorRefusal}
 	}
-	return ValidateAIResult([]byte(content.String()))
+	return content.String(), nil
 }

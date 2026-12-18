@@ -120,7 +120,7 @@ func prepareAnalyzedFixPlan(ctx context.Context, reader kube.Reader, k kube.Kube
 	plan = fix.Concretize(plan, concreteOptions(opts))
 	inferred := false
 	if !plan.ApplyEligible {
-		plan, inferred = infer.Concrete(ctx, reader, finding, plan)
+		plan, inferred = infer.ConcreteWithForceRisky(ctx, reader, finding, plan, opts.forceRisky)
 	}
 	if opts.startupBaseline != "" {
 		plan, err = withStartupBaseline(ctx, reader, opts.startupBaseline, finding, plan)

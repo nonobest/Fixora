@@ -69,9 +69,9 @@ The [use cases](https://baka126.github.io/fixora-cli/use-cases/), [command and a
 
 ## Development branch features
 
-The current branch includes features beyond v0.8.0. The references mark these **Upcoming** until a release containing them is published. Examples include ChatGPT plan sign-in, Claude Code/Gemini CLI MCP setup, natural-language Ask, diagnosis-and-Ask live AI checks, coordinated fixes, namespaced policy-bound RBAC repair and receipt-backed revocation, opt-in telemetry, and the Claude Code plugin. Telemetry is disabled unless `--telemetry` is passed with a user-configured HTTPS endpoint. Do not use an Upcoming command from a v0.8.0 install.
+The current branch includes features beyond v0.8.0. The references mark these **Upcoming** until a release containing them is published. Examples include ChatGPT plan sign-in, Claude Code/Antigravity/Codex MCP setup, natural-language Ask, diagnosis-and-Ask live AI checks, coordinated fixes, namespaced policy-bound RBAC repair and receipt-backed revocation, opt-in telemetry, and the Claude Code plugin. Telemetry is disabled unless `--telemetry` is passed with a user-configured HTTPS endpoint. Do not use an Upcoming command from a v0.8.0 install.
 
-The AI guide explains the difference between Fixora's direct API providers and using a signed-in assistant host, with setup and troubleshooting steps for [ChatGPT, Claude Code, Gemini CLI, and `ai doctor`](docs/guides/ai.md). MCP permissions and access boundaries are covered in the [MCP guide](docs/guides/mcp.md).
+The AI guide explains the difference between Fixora's direct API providers and using a signed-in assistant host, with setup and troubleshooting steps for [ChatGPT, Claude Code, Antigravity, Codex, and `ai doctor`](docs/guides/ai.md). MCP permissions and access boundaries are covered in the [MCP guide](docs/guides/mcp.md).
 
 The development branch's `plugins/fixora` package adds a `/fixora` command for Claude Code. It provides read-only diagnosis and repair previews; it does not enable MCP shadow verification or apply tools. Install it only after installing a release that contains the plugin and confirming your kubeconfig targets the intended cluster. [Plugin package](https://github.com/baka126/fixora-cli/tree/main/plugins/fixora).
 

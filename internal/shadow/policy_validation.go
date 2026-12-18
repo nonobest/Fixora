@@ -16,6 +16,15 @@ func requirePolicyForFields(req Request) error {
 	if !ok {
 		return fmt.Errorf("shadow candidate has no Pod spec")
 	}
+	for _, section := range []string{"containers", "initContainers"} {
+		for _, container := range sliceMaps(spec[section]) {
+			for _, env := range sliceMaps(container["env"]) {
+				if _, literal := env["value"].(string); literal && !dependencySameNamespaceMode(req.Plan) {
+					return fmt.Errorf("literal database values require a reviewed connection target")
+				}
+			}
+		}
+	}
 	required := ""
 	for key := range spec {
 		if key == "nodeSelector" || key == "affinity" || key == "tolerations" {

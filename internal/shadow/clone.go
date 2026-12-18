@@ -13,6 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/strategicpatch"
 	"k8s.io/apimachinery/pkg/util/yaml"
 
+	"github.com/fixora/kubectl-fixora/internal/fix"
 	"github.com/fixora/kubectl-fixora/internal/kube"
 )
 
@@ -41,14 +42,46 @@ func buildClonePlan(ctx context.Context, c *kube.TypedClient, req Request, sessi
 	if err != nil {
 		return clonePlan{}, err
 	}
-	if err := validateShadowSource(original); err != nil {
+	allowedSecrets := map[string]bool{}
+	if req.SameNamespace {
+		allowedSecrets = referencedSecretNames(original)
+	}
+	if err := validateShadowSourceWithSecretDependencies(original, allowedSecrets); err != nil {
 		return clonePlan{}, err
 	}
 	clone := sanitizePod(original, session, req.Timeout)
 	clone.Name = cloneName(original.Name, session)
 	clone.Namespace = shadowNamespace
+	if req.SameNamespace {
+		if dependencySameNamespaceMode(req.Plan) {
+			// Service-dependent candidates need to reach source-namespace
+			// dependencies, but copying workload labels would let their
+			// controller adopt the orphan Pod. Run only after the caller has
+			// proved no applicable NetworkPolicy is being bypassed.
+			clone.Labels = map[string]string{}
+		} else {
+			clone.Labels = copyStringMap(original.Labels)
+			if clone.Labels == nil {
+				clone.Labels = map[string]string{}
+			}
+		}
+		clone.Labels[labelSandbox] = "true"
+		clone.Labels[labelOriginal] = safeLabelValue(original.Name)
+		clone.Labels[labelSession] = session
+		clone.Annotations = copyStringMap(original.Annotations)
+		if clone.Annotations == nil {
+			clone.Annotations = map[string]string{}
+		}
+		clone.Annotations[annotationExpires] = time.Now().UTC().Add(req.Timeout).Format(time.RFC3339)
+		if clone.Spec.ServiceAccountName == "" {
+			clone.Spec.ServiceAccountName = "default"
+		}
+	}
 	nsMetadata := namespaceLabels(ctx, c, req.Namespace)
-	warnings := cloneWarnings()
+	warnings := cloneWarnings(req.SameNamespace)
+	if req.SameNamespace && dependencySameNamespaceMode(req.Plan) {
+		warnings = append(warnings, "dependency candidate uses unique labels to avoid controller or Service selection; Fixora verified no standard, nonstandard, or cluster-wide NetworkPolicies before creation")
+	}
 	warnings = append(warnings, cloneFidelityWarnings(original, req.Resource, nsMetadata)...)
 	if strings.EqualFold(req.Plan.Strategy, "fix-architecture") {
 		platformSource := original
@@ -68,14 +101,26 @@ func buildClonePlan(ctx context.Context, c *kube.TypedClient, req Request, sessi
 	if err := applyPatchToPod(clone, req.Patch); err != nil {
 		return clonePlan{}, err
 	}
-	if err := validateShadowSource(clone); err != nil {
+	if err := validateShadowSourceWithSecretDependencies(clone, allowedSecrets); err != nil {
 		return clonePlan{}, err
 	}
 	if err := validateCloneContainerIdentity(unpatchedClone, clone); err != nil {
 		return clonePlan{}, err
 	}
 	policy := sandboxNetworkPolicy(clone.Namespace, clone.Name+"-netpol", session)
+	if req.SameNamespace {
+		policy = nil
+	}
 	return clonePlan{Original: original, UnpatchedClone: unpatchedClone, Clone: clone, Policy: policy, Warnings: warnings, NamespaceMetadata: nsMetadata}, nil
+}
+
+func dependencySameNamespaceMode(plan fix.Plan) bool {
+	for _, guardrail := range plan.Guardrails {
+		if guardrail == "operator-selected-connection-target" || guardrail == "inferred-connection-from-approved-configmap" || guardrail == "operator-approved-connection-source" {
+			return true
+		}
+	}
+	return false
 }
 
 // namespaceLabels reads source namespace metadata for mesh-injection detection;
@@ -247,6 +292,39 @@ func stripEphemeralVolumeMounts(containers []corev1.EphemeralContainer, removed 
 
 func validateShadowSource(pod *corev1.Pod) error {
 	return validateShadowSourceWithSecretDependencies(pod, nil)
+}
+
+func referencedSecretNames(pod *corev1.Pod) map[string]bool {
+	secrets := map[string]bool{}
+	if pod == nil {
+		return secrets
+	}
+	for _, volume := range pod.Spec.Volumes {
+		if volume.Secret != nil && volume.Secret.SecretName != "" {
+			secrets[volume.Secret.SecretName] = true
+		}
+		if volume.Projected != nil {
+			for _, source := range volume.Projected.Sources {
+				if source.Secret != nil && source.Secret.Name != "" {
+					secrets[source.Secret.Name] = true
+				}
+			}
+		}
+	}
+	containers := append(append([]corev1.Container{}, pod.Spec.InitContainers...), pod.Spec.Containers...)
+	for _, container := range containers {
+		for _, source := range container.EnvFrom {
+			if source.SecretRef != nil && source.SecretRef.Name != "" {
+				secrets[source.SecretRef.Name] = true
+			}
+		}
+		for _, env := range container.Env {
+			if env.ValueFrom != nil && env.ValueFrom.SecretKeyRef != nil && env.ValueFrom.SecretKeyRef.Name != "" {
+				secrets[env.ValueFrom.SecretKeyRef.Name] = true
+			}
+		}
+	}
+	return secrets
 }
 
 func validateShadowSourceWithSecretDependencies(pod *corev1.Pod, allowedSecrets map[string]bool) error {
@@ -525,7 +603,15 @@ func sandboxNetworkPolicy(namespace, name, session string) *networkingv1.Network
 	return np
 }
 
-func cloneWarnings() []string {
+func cloneWarnings(sameNamespace bool) []string {
+	if sameNamespace {
+		return []string{
+			"same-namespace mode preserves source labels so existing namespace NetworkPolicies apply; shadow verification does not prove NetworkPolicy enforcement independently",
+			"same-namespace mode reuses referenced Secrets and ConfigMaps; review application side effects before approval",
+			"Fixora blocks this mode when Service, workload-controller, HPA, or PodDisruptionBudget selectors would be affected",
+			"service-account token automount remains disabled in the shadow Pod",
+		}
+	}
 	warnings := []string{
 		"shadow pod labels are stripped so existing Services should not route traffic to the clone",
 		"shadow clone service account token access is disabled to avoid reusing workload credentials",

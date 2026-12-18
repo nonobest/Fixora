@@ -20,6 +20,31 @@ func warningsContain(warnings []string, needle string) bool {
 	return false
 }
 
+func TestUnresolvedStartupStateDistinguishesTransientContainerCreation(t *testing.T) {
+	pod := &corev1.Pod{Status: corev1.PodStatus{
+		Phase: corev1.PodPending,
+		ContainerStatuses: []corev1.ContainerStatus{{Name: "backend", State: corev1.ContainerState{
+			Waiting: &corev1.ContainerStateWaiting{Reason: "ContainerCreating"},
+		}}},
+	}}
+	reason, pending := unresolvedStartupState(pod)
+	if !pending || reason != "ContainerCreating" {
+		t.Fatalf("reason=%q pending=%t", reason, pending)
+	}
+}
+
+func TestUnresolvedStartupStateLeavesTerminalErrorsForFailureClassification(t *testing.T) {
+	pod := &corev1.Pod{Status: corev1.PodStatus{
+		Phase: corev1.PodPending,
+		ContainerStatuses: []corev1.ContainerStatus{{Name: "backend", State: corev1.ContainerState{
+			Waiting: &corev1.ContainerStateWaiting{Reason: "ImagePullBackOff"},
+		}}},
+	}}
+	if reason, pending := unresolvedStartupState(pod); pending || reason != "" {
+		t.Fatalf("terminal startup failure was treated as transient: reason=%q pending=%t", reason, pending)
+	}
+}
+
 func TestCloneFidelityWarningsFlagsMeshInjectionAnnotation(t *testing.T) {
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{

@@ -3,6 +3,7 @@ package shadow
 import (
 	"encoding/json"
 	"fmt"
+	"path"
 	"reflect"
 	"sort"
 	"strconv"
@@ -143,7 +144,7 @@ func parseSinglePatch(patch string) (map[string]any, error) {
 
 func allowedRevisionStrategy(strategy string) bool {
 	switch strategy {
-	case "image", "fix-architecture", "resources", "env", "probe", "filesystem", "restore-command":
+	case "image", "fix-architecture", "resources", "env", "probe", "filesystem", "dynamic", "restore-command":
 		return true
 	default:
 		return false
@@ -220,7 +221,7 @@ func validatePatchObject(obj map[string]any, strategy ...string) []string {
 				reasons = append(reasons, "secret volumes are not allowed")
 			} else if _, ok := v["downwardAPI"]; ok {
 				reasons = append(reasons, "downwardAPI volumes are not allowed")
-			} else if len(strategy) == 0 || strategy[0] != "filesystem" {
+			} else if len(strategy) == 0 || strategy[0] != "filesystem" && strategy[0] != "dynamic" {
 				reasons = append(reasons, "volume changes are not allowed")
 			}
 		}
@@ -285,6 +286,17 @@ func validateProjectedDiff(original, revised map[string]any, strategy string) []
 			"name": true, "readinessProbe": true, "livenessProbe": true, "startupProbe": true,
 		}, strategy)...)
 		reasons = append(reasons, validateProbeHandlers(revSpec)...)
+	case "dynamic":
+		reasons = append(reasons, validateContainerKeys(origSpec, revSpec, dynamicContainerFields(), strategy)...)
+		reasons = append(reasons, validateDynamicContainerFields(revSpec)...)
+		reasons = append(reasons, validateImageRegistries(origSpec, revSpec, activePatchPolicy())...)
+		reasons = append(reasons, validateResourceCeiling(revSpec, activePatchPolicy())...)
+		reasons = append(reasons, validateCandidateResources(revSpec)...)
+		reasons = append(reasons, validateCandidateEnv(revSpec, stringValue(nestedMapValue(revised, "metadata", "namespace")))...)
+		reasons = append(reasons, validateProbeHandlers(revSpec)...)
+		if HasFilesystemCandidateFields(revSpec) {
+			reasons = append(reasons, validateDynamicFilesystemSpec(revSpec)...)
+		}
 	}
 	if strategy != "restore-command" && reflect.DeepEqual(origSpec, revSpec) {
 		reasons = append(reasons, "revised patch does not change the original patch")
@@ -301,9 +313,90 @@ func allowedSpecKeys(strategy string) map[string]bool {
 		return map[string]bool{"containers": true, "volumes": true, "securityContext": true}
 	case "image", "fix-architecture", "resources", "env", "probe":
 		return map[string]bool{"containers": true, "initContainers": true}
+	case "dynamic":
+		return map[string]bool{"containers": true, "initContainers": true, "volumes": true, "securityContext": true}
 	default:
 		return map[string]bool{}
 	}
+}
+
+func dynamicContainerFields() map[string]bool {
+	fields := map[string]bool{"name": true, "image": true, "resources": true, "env": true, "envFrom": true,
+		"readinessProbe": true, "livenessProbe": true, "startupProbe": true, "volumeMounts": true}
+	for field := range dynamicContainerFieldValidators {
+		fields[field] = true
+	}
+	return fields
+}
+
+// Dynamic container fields are registered with their shape validator. Adding a
+// field requires an explicit validator here, in addition to the strategy's
+// shared safety checks, so the AI repair surface stays reviewable and bounded.
+var dynamicContainerFieldValidators = map[string]func(any) bool{
+	"command": nonEmptyStringList,
+	"args":    nonEmptyStringList,
+	"workingDir": func(value any) bool {
+		text, ok := value.(string)
+		return ok && strings.TrimSpace(text) != "" && path.IsAbs(text) && path.Clean(text) == text
+	},
+}
+
+func nonEmptyStringList(value any) bool {
+	items, ok := value.([]any)
+	if !ok || len(items) == 0 {
+		return false
+	}
+	for _, item := range items {
+		text, ok := item.(string)
+		if !ok || strings.TrimSpace(text) == "" {
+			return false
+		}
+	}
+	return true
+}
+
+func validateDynamicContainerFields(spec map[string]any) []string {
+	var reasons []string
+	for _, section := range []string{"containers", "initContainers"} {
+		for _, container := range sliceMaps(spec[section]) {
+			name := stringValue(container["name"])
+			for field, validate := range dynamicContainerFieldValidators {
+				if value, exists := container[field]; exists && !validate(value) {
+					reasons = append(reasons, fmt.Sprintf("%s.%s.%s has an invalid value shape", section, name, field))
+				}
+			}
+		}
+	}
+	return reasons
+}
+
+func nestedMapValue(obj map[string]any, path ...string) any {
+	var current any = obj
+	for _, key := range path {
+		m, ok := current.(map[string]any)
+		if !ok {
+			return nil
+		}
+		current = m[key]
+	}
+	return current
+}
+
+func HasFilesystemCandidateFields(spec map[string]any) bool {
+	if _, ok := spec["volumes"]; ok {
+		return true
+	}
+	if _, ok := spec["securityContext"]; ok {
+		return true
+	}
+	for _, section := range []string{"containers", "initContainers"} {
+		for _, container := range sliceMaps(spec[section]) {
+			if _, ok := container["volumeMounts"]; ok {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func validateContainerKeys(original, spec map[string]any, allowed map[string]bool, strategy string) []string {

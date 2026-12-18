@@ -7,11 +7,9 @@ import (
 )
 
 func assessFindingEvidenceModule(finding analyzer.Finding, evidence *FailureEvidence, attempt Attempt) EvidenceModuleResult {
-	status := finding.Status
-	for _, item := range finding.Evidence {
-		status += " " + item.Label + " " + item.Value
-	}
-	return assessEvidenceModule(status, evidence, attempt)
+	// Related event text can mention other failures. Select the verifier from
+	// the diagnosed status, not arbitrary words in those events.
+	return assessEvidenceModule(finding.Status, evidence, attempt)
 }
 
 func assessEvidenceModule(findingStatus string, evidence *FailureEvidence, attempt Attempt) EvidenceModuleResult {
