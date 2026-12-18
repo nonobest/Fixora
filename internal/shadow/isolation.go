@@ -207,7 +207,7 @@ func proveNetworkPolicy(ctx context.Context, c *kube.TypedClient, sandbox *corev
 	if policy == nil || strings.TrimSpace(session) == "" || strings.TrimSpace(image) == "" {
 		return report, gateFailure{VerificationBlocked, fmt.Errorf("NetworkPolicy proof inputs are incomplete")}
 	}
-	gateCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	gateCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	if c.Discovery == nil {
 		return report, gateFailure{VerificationBlocked, fmt.Errorf("Kubernetes API discovery is unavailable; cannot rule out cluster-wide network policies")}
