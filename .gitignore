@@ -22,3 +22,5 @@ fixora-demo
 *.tfstate.*
 *.tfplan
 crash.log
+
+/infra/

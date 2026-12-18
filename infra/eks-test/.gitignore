@@ -1,6 +1,0 @@
-# Local Terraform state, plans, and account-specific settings must stay private.
-.terraform/
-*.tfstate
-*.tfstate.*
-*.tfplan
-terraform.tfvars
