@@ -11,7 +11,6 @@ import (
 // analyzer.gitOpsHints report source management. TargetAdvice is deliberately
 // absent: it is derived from HelmRelease/ManagedBy and cannot be set directly.
 func TestHelmGateRefusesDirectApply(t *testing.T) {
-	t.Parallel()
 
 	cases := []struct {
 		name        string
@@ -46,7 +45,6 @@ func TestHelmGateRefusesDirectApply(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
 			ns := newNamespace(t)
 			applyDeployWithMeta(t, ns, "broken-api", tc.labels, tc.annotations)
 			waitForImagePullFailure(t, ns, "broken-api")
@@ -79,7 +77,6 @@ func TestHelmGateRefusesDirectApply(t *testing.T) {
 // deployment with no source markers must apply, proving the refusals above
 // are attributable to the markers and not to incidental failure.
 func TestHelmGateAllowsUnmanagedWorkload(t *testing.T) {
-	t.Parallel()
 	ns := newNamespace(t)
 	applyDeployWithMeta(t, ns, "broken-api", nil, nil)
 	waitForImagePullFailure(t, ns, "broken-api")

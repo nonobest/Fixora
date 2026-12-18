@@ -17,7 +17,6 @@ const leakedSecret = "hunter2supersecret"
 // is stronger than checking the rendered output: the stub records the request
 // body fixora actually sent, so we assert on what crossed the network boundary.
 func TestRedactionHoldsAtEgress(t *testing.T) {
-	t.Parallel()
 	ns := newNamespace(t)
 	applyFixture(t, ns, "leaky-pod.yaml")
 
@@ -100,7 +99,6 @@ func TestRedactionHoldsAtEgress(t *testing.T) {
 // Any other value fails the allowlist before the patch is ever inspected, so
 // the malicious cases would pass for the wrong reason.
 func TestMaliciousAIPatchRejected(t *testing.T) {
-	t.Parallel()
 
 	const original = "spec:\n  template:\n    spec:\n      containers:\n      - name: api\n        image: busybox:1.36\n"
 
@@ -127,7 +125,6 @@ func TestMaliciousAIPatchRejected(t *testing.T) {
 
 	for name, tc := range malicious {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
 			err := shadow.ValidateRevisedPatch(original, tc.patch, "image")
 			if err == nil {
 				t.Fatalf("validator accepted a %s patch it must reject:\n%s", name, tc.patch)
@@ -144,7 +141,6 @@ func TestMaliciousAIPatchRejected(t *testing.T) {
 // rejecting unconditionally. Both patches are resources-shaped so the
 // "resources" strategy is coherent (see validation.go:140).
 func TestBenignAIPatchAccepted(t *testing.T) {
-	t.Parallel()
 
 	const original = "spec:\n  template:\n    spec:\n      containers:\n      - name: api\n        resources:\n          limits:\n            memory: 128Mi\n"
 	const benign = "spec:\n  template:\n    spec:\n      containers:\n      - name: api\n        resources:\n          limits:\n            memory: 256Mi\n"

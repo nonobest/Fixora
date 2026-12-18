@@ -12,9 +12,8 @@ import (
 //
 // Without --out the CLI defaults opts.outFile to the RELATIVE
 // "fixora-patch.yaml" (internal/cli/root.go:1224,1257) in the package
-// directory, and re-reads it by that same path to apply. Under t.Parallel()
-// every test would write namespace-stamped patches to one shared file, so a
-// test could apply another test's patch into the wrong namespace.
+// directory. Use a per-test path so this test never shares a generated patch
+// with another workflow or test run.
 func patchOut(t *testing.T) string {
 	t.Helper()
 	return filepath.Join(t.TempDir(), "fixora-patch.yaml")
@@ -33,7 +32,6 @@ const readyImage = "registry.k8s.io/pause:3.9"
 // supplied the plan keeps its TODO_ placeholder, ApplyEligible is false, and
 // the command must refuse to mutate the cluster.
 func TestApplyGateBlocksIneligiblePlan(t *testing.T) {
-	t.Parallel()
 	ns := newNamespace(t)
 	applyFixture(t, ns, "broken-deploy.yaml")
 	waitForImagePullFailure(t, ns, "broken-api")
@@ -58,7 +56,6 @@ func TestApplyGateBlocksIneligiblePlan(t *testing.T) {
 // TestApplyGateAllowsEligiblePlan is the positive case. Without it, a gate
 // that refuses everything would pass the negative test while being broken.
 func TestApplyGateAllowsEligiblePlan(t *testing.T) {
-	t.Parallel()
 	ns := newNamespace(t)
 	applyFixture(t, ns, "broken-deploy.yaml")
 	waitForImagePullFailure(t, ns, "broken-api")

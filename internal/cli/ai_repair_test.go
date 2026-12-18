@@ -112,6 +112,7 @@ func TestAIWorkloadContextContainsProbesWithoutLiteralEnvironmentValues(t *testi
 	podSpec := r.object["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 	c := podSpec["containers"].([]any)[0].(map[string]any)
 	c["readinessProbe"] = map[string]any{"httpGet": map[string]any{"port": 9090, "path": "/ready"}}
+	c["command"] = []any{"sh", "-c", "echo password=hunter2supersecret"}
 	c["env"] = []any{map[string]any{"name": "CUSTOM_CREDENTIAL", "value": "never-send-this-value"}, map[string]any{"name": "MODE", "valueFrom": map[string]any{"configMapKeyRef": map[string]any{"name": "settings", "key": "mode"}}}}
 	got := withAIWorkloadContext(context.Background(), r, f)
 	var contextValue string
@@ -120,7 +121,7 @@ func TestAIWorkloadContextContainsProbesWithoutLiteralEnvironmentValues(t *testi
 			contextValue = e.Value
 		}
 	}
-	if !strings.Contains(contextValue, "readinessProbe") || !strings.Contains(contextValue, "settings") || strings.Contains(contextValue, "never-send-this-value") {
+	if !strings.Contains(contextValue, "readinessProbe") || !strings.Contains(contextValue, "settings") || strings.Contains(contextValue, "never-send-this-value") || strings.Contains(contextValue, "hunter2supersecret") || !strings.Contains(contextValue, "password=[REDACTED]") {
 		t.Fatalf("incomplete or unsafe context: %s", contextValue)
 	}
 }

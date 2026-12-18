@@ -10,6 +10,7 @@ import (
 	"github.com/fixora/kubectl-fixora/internal/analyzer"
 	"github.com/fixora/kubectl-fixora/internal/fix"
 	"github.com/fixora/kubectl-fixora/internal/kube"
+	"github.com/fixora/kubectl-fixora/internal/redact"
 	"github.com/fixora/kubectl-fixora/internal/shadow"
 	"k8s.io/apimachinery/pkg/util/yaml"
 )
@@ -460,6 +461,10 @@ func withAIWorkloadContext(ctx context.Context, reader kube.Reader, f analyzer.F
 	if err != nil || len(encoded) > 24*1024 {
 		return f
 	}
-	f.Evidence = append([]analyzer.Evidence{{Label: "Live workload configuration", Value: string(encoded)}}, f.Evidence...)
+	safe, err := redact.JSON(encoded)
+	if err != nil {
+		return f
+	}
+	f.Evidence = append([]analyzer.Evidence{{Label: "Live workload configuration", Value: string(safe)}}, f.Evidence...)
 	return f
 }

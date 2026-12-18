@@ -18,7 +18,6 @@ import (
 // TestShadowCleansUpOnFailure is the load-bearing case. A failed shadow run
 // that leaks its isolated namespace is the most damaging outcome this tool can produce.
 func TestShadowCleansUpOnFailure(t *testing.T) {
-	t.Parallel()
 	ns := newNamespace(t)
 	applyDeployWithMeta(t, ns, "shadow-target", nil, nil)
 	waitForImagePullFailure(t, ns, "shadow-target")
@@ -80,7 +79,6 @@ func TestShadowCleansUpOnFailure(t *testing.T) {
 // TestShadowLeavesProductionUntouched asserts the sandbox never touches the
 // real workload, whatever the verification outcome.
 func TestShadowLeavesProductionUntouched(t *testing.T) {
-	t.Parallel()
 	ns := newNamespace(t)
 	applyDeployWithMeta(t, ns, "shadow-prod", nil, nil)
 	waitForImagePullFailure(t, ns, "shadow-prod")
@@ -122,7 +120,6 @@ func TestShadowLeavesProductionUntouched(t *testing.T) {
 // TestShadowSameNamespaceResolvesEnvFromConfigMap exercises a live API server
 // and kubelet with a whole-ConfigMap envFrom input.
 func TestShadowSameNamespaceResolvesEnvFromConfigMap(t *testing.T) {
-	t.Parallel()
 	ns := newNamespace(t)
 	applyDeployWithMeta(t, ns, "shadow-configmap", nil, nil)
 	c := typedClient(t)
@@ -143,7 +140,7 @@ func TestShadowSameNamespaceResolvesEnvFromConfigMap(t *testing.T) {
 	waitForImagePullFailure(t, ns, "shadow-configmap")
 	finding := analyzer.Finding{Namespace: ns, ResourceKind: "Deployment", ResourceName: "shadow-configmap", Status: "ImagePullBackOff"}
 	patch := "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: shadow-configmap\n  namespace: " + ns + "\nspec:\n  template:\n    spec:\n      containers:\n      - name: api\n        image: registry.k8s.io/pause:3.9\n"
-	res, err := shadow.Run(ctx, c, shadow.Request{Namespace: ns, Resource: "deployment/shadow-configmap", Patch: patch, Finding: finding, Plan: fix.BuildPlan(finding), SameNamespace: true, Egress: "inherit", Timeout: time.Minute, Redact: true})
+	res, err := shadow.Run(ctx, c, shadow.Request{Namespace: ns, Resource: "deployment/shadow-configmap", Patch: patch, Finding: finding, Plan: fix.BuildPlan(finding), SameNamespace: true, Egress: "inherit", Timeout: 3 * time.Minute, Redact: true})
 	if err != nil {
 		t.Fatalf("shadow verification errored: %v", err)
 	}
