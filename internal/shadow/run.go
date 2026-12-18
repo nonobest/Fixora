@@ -254,7 +254,17 @@ func Run(ctx context.Context, c *kube.TypedClient, req Request) (Result, error) 
 			result.Isolation = &IsolationReport{Status: string(VerificationVerified), Summary: "same-namespace mode selected; existing namespace and cluster policies apply to the clone, but independent deny-policy enforcement was not tested", Checks: []string{"source labels preserved for standard NetworkPolicy selection", "matching Service selectors were checked before Pod creation"}}
 		} else {
 			result.NetworkPolicyName = plan.Policy.Name
-			isolation, isolationErr := proveNetworkPolicy(ctx, c, plan.Namespace, plan.Policy, session, req.ProbeImage)
+			proofCtx := ctx
+			proofCancel := func() {}
+			if req.ContinueWithoutNetworkPolicy {
+				// The explicit continue option should remain usable when policy
+				// enforcement cannot be demonstrated promptly. Keep the control
+				// attempt bounded, then report the limitation and continue with the
+				// operator-approved isolation caveat.
+				proofCtx, proofCancel = context.WithTimeout(ctx, 45*time.Second)
+			}
+			isolation, isolationErr := proveNetworkPolicy(proofCtx, c, plan.Namespace, plan.Policy, session, req.ProbeImage)
+			proofCancel()
 			result.Isolation = &isolation
 			if isolationErr != nil {
 				if req.ContinueWithoutNetworkPolicy {

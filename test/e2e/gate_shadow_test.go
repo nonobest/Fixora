@@ -27,7 +27,9 @@ func TestShadowCleansUpOnFailure(t *testing.T) {
 	c := typedClient(t)
 
 	// This patch pins an image that will never pull, so the clone never
-	// becomes ready and Run takes the failure path.
+	// becomes ready and Run takes the failure path. The test explicitly permits
+	// continuation when the cluster cannot prove NetworkPolicy enforcement so
+	// it still exercises candidate cleanup under a degraded CNI control.
 	patch := "spec:\n  template:\n    spec:\n      containers:\n      - name: api\n        image: ghcr.io/fixora/still-does-not-exist:e2e\n"
 
 	finding := analyzer.Finding{
@@ -42,14 +44,15 @@ func TestShadowCleansUpOnFailure(t *testing.T) {
 	defer cancel()
 
 	res, err := shadow.Run(ctx, c, shadow.Request{
-		Namespace: ns,
-		Resource:  "deployment/shadow-target",
-		Patch:     patch,
-		Finding:   finding,
-		Plan:      plan,
-		Timeout:   60 * time.Second, // the 10m default would dominate the suite
-		Retries:   0,
-		Redact:    true,
+		Namespace:                    ns,
+		Resource:                     "deployment/shadow-target",
+		Patch:                        patch,
+		Finding:                      finding,
+		Plan:                         plan,
+		Timeout:                      60 * time.Second, // the 10m default would dominate the suite
+		Retries:                      0,
+		Redact:                       true,
+		ContinueWithoutNetworkPolicy: true,
 	})
 
 	// The intended never-ready path returns a nil error. A non-nil error means
