@@ -12,7 +12,6 @@ import (
 // Rollback behavior is exercised by coordinate package tests after the
 // workflow was changed to require successful verification before production.
 func TestCoordinateShadowGateBlocksUnhealthyCandidates(t *testing.T) {
-	t.Parallel()
 	ns := newNamespace(t)
 
 	applyDeployWithMeta(t, ns, "coord-a", nil, nil)

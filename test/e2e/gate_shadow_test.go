@@ -19,7 +19,6 @@ import (
 // TestShadowCleansUpOnFailure is the load-bearing case. A failed shadow run
 // that leaks its isolated namespace is the most damaging outcome this tool can produce.
 func TestShadowCleansUpOnFailure(t *testing.T) {
-	t.Parallel()
 	ns := newNamespace(t)
 	applyDeployWithMeta(t, ns, "shadow-target", nil, nil)
 	waitForImagePullFailure(t, ns, "shadow-target")
@@ -81,7 +80,6 @@ func TestShadowCleansUpOnFailure(t *testing.T) {
 // TestShadowLeavesProductionUntouched asserts the sandbox never touches the
 // real workload, whatever the verification outcome.
 func TestShadowLeavesProductionUntouched(t *testing.T) {
-	t.Parallel()
 	ns := newNamespace(t)
 	applyDeployWithMeta(t, ns, "shadow-prod", nil, nil)
 	waitForImagePullFailure(t, ns, "shadow-prod")
