@@ -78,6 +78,9 @@ func Run(ctx context.Context, c *kube.TypedClient, req Request) (Result, error) 
 	if repairLoopDisabledForPolicy {
 		result.Warnings = appendUnique(result.Warnings, "AI patch revisions are disabled for this dedicated repair policy because its proof must remain bound to the reviewed candidate.")
 	}
+	if !req.SameNamespace && strings.TrimSpace(req.ProbeImage) == "" {
+		req.ProbeImage = configuredProbeImage()
+	}
 	if req.SameNamespace && dependencySameNamespaceMode(req.Plan) {
 		if err := verifyDependencyNamespacePolicyParity(ctx, c, req.Namespace); err != nil {
 			result.Status = VerificationBlocked
