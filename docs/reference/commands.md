@@ -23,7 +23,7 @@ The published release is **v0.8.0**. Rows marked **Upcoming** describe the curre
 | `filters` / `analyzers` | Show analyzer catalog and active filter selection; local registry read. `analyzers` is an alias. |
 | `health` | Summarize namespace or cluster health; reads cluster state. |
 | `watch` | Poll incidents until interrupted; repeated cluster and bounded log reads by default. |
-| `ask <request>` (Upcoming) | Investigate a request using active findings or read-only allow-listed scope evidence when no finding matches. Scope answers can resume with `--session ID` and never create a repair preview. Exact-resource repair previews still require an active finding. |
+| `ask <request>` | Investigate a request across all namespaces by default, or narrow with `-n`; resolve workload and namespace references against live findings and allow-listed resource evidence. Scope answers can resume with `--session ID` and never apply or deliver a repair. Exact-resource repair previews still require an active finding. |
 | `ai` | Show AI configuration commands. `ai doctor` checks local provider configuration; `ai doctor --live` checks diagnosis and structured Ask with synthetic requests. The live checks may use billable tokens. |
 | `predict` | Show future-risk signals from local evidence; reads cluster state. |
 | `cost` | Estimate node or workload costs from available metadata; reads cluster state and is not a billing quote. |
@@ -63,10 +63,10 @@ The published release is **v0.8.0**. Rows marked **Upcoming** describe the curre
 | `ui` / `cluster` / `dashboard` | Terminal dashboards; reads cluster state. `dashboard` aliases `cluster`. Bare invocation opens the older dashboard in v0.8.0. |
 | `integrations` | Detect local optional tools and CRDs. |
 | `custom-analyzers` | List, add, or run explicitly registered local executables; `run` executes local code. |
-| `serve` | Start loopback HTTP API or `--mcp` stdio server; requests read cluster state. Development-only `--mcp-shadow` enables confirmed shadow verification, `--mcp-open-sandbox` adds verified temporary sandbox inspection, and `--mcp-pr-repo` opts into confirmed PR creation from a prepared local branch. |
+| `serve` | Start loopback HTTP API or `--mcp` stdio server. MCP includes investigation, change/dependency context, diagnosis, previews, and rollout verification; `--mcp-shadow`, `--mcp-open-sandbox`, `--mcp-pr-repo`, and `--mcp-apply` expose separately gated capabilities. |
 | `report` / `bundle` | Render Markdown report or local incident archive; reads cluster state and may write a local file. |
 | `auth` / `config` | Set provider credentials or inspect/change local settings. `auth login chatgpt` and `auth logout chatgpt` manage ChatGPT plan sign-in. |
-| `mcp setup` (Upcoming) | Print or apply host-native Fixora MCP setup for Claude Code or Gemini CLI. Subscription credentials remain with the host CLI. |
+| `mcp setup` (Upcoming) | Print or apply host-native Fixora MCP setup for Claude Code, Antigravity, or Codex (also used by the ChatGPT desktop app). Subscription credentials remain with the host. |
 | `cache` / `memory` | Manage local cache metadata and scenario memory; `cache add|get|remove` handles K8sGPT-style remote-cache metadata. |
 | `profiles` | List available prompt profiles in v0.8.0. |
 | `cleanup` (Upcoming) | Preview or delete abandoned Fixora shadow run namespaces using run identity and UID guards. |
@@ -91,7 +91,7 @@ The current development branch adds `ai doctor` while top-level `doctor` checks 
 
 Some flags only affect relevant commands. `--quick` can skip default shadow verification; an output without shadow is not shadow-verified. PR delivery in v0.8.0 requires `--yes` for its remote Git operation; it may still request shadow review. `--unsafe-ai-no-redact` can expose sensitive evidence to a provider.
 
-**Upcoming flags:** `--no-ai`, `--edit-patch`, `--mcp-shadow`, `--mcp-open-sandbox`, `--mcp-pr-repo`, `--secret-keys`, `--cert-expiry`, `--networkpolicy-policy`, `--rbac-policy`, `--startup-baseline`, `--repair-baseline`, `--repair-policy`, and coordination's `--from` are in the current development branch. It also adds the `-L` selector alias; `--filters` already works in v0.8.0. Prefer canonical `--filter` and `-l`. No v0.8.0 flag removal is claimed here.
+**Upcoming flags:** `--no-ai`, `--edit-patch`, `--mcp-shadow`, `--mcp-open-sandbox`, `--mcp-pr-repo`, `--mcp-apply`, `--secret-keys`, `--cert-expiry`, `--networkpolicy-policy`, `--rbac-policy`, `--startup-baseline`, `--repair-baseline`, `--repair-policy`, and coordination's `--from` are in the current development branch. It also adds the `-L` selector alias; `--filters` already works in v0.8.0. Prefer canonical `--filter` and `-l`. No v0.8.0 flag removal is claimed here.
 
 ## Repair policy flags (Upcoming)
 

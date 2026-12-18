@@ -11,9 +11,11 @@ import (
 	"github.com/fixora/kubectl-fixora/internal/analyzer"
 	"github.com/fixora/kubectl-fixora/internal/fix"
 	appsv1 "k8s.io/api/apps/v1"
+	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	policyv1 "k8s.io/api/policy/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -36,6 +38,44 @@ func TestResourceAllowsCompletionOnlyForBatchControllers(t *testing.T) {
 		if resourceAllowsCompletion(resource) {
 			t.Fatalf("expected %s to require readiness", resource)
 		}
+	}
+}
+
+func TestSameNamespaceShadowBlocksServiceAndControllerSelection(t *testing.T) {
+	clientset := fake.NewSimpleClientset(
+		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "api", Namespace: "prod"}, Spec: corev1.ServiceSpec{Selector: map[string]string{"app": "api"}}},
+		&appsv1.ReplicaSet{ObjectMeta: metav1.ObjectMeta{Name: "api-rs", Namespace: "prod"}, Spec: appsv1.ReplicaSetSpec{Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "api"}}}},
+		&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "api", Namespace: "prod"}, Spec: appsv1.DeploymentSpec{Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "api"}}}},
+		&batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "migration", Namespace: "prod"}, Spec: batchv1.JobSpec{Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"job": "migration"}}}},
+		&policyv1.PodDisruptionBudget{ObjectMeta: metav1.ObjectMeta{Name: "api-budget", Namespace: "prod"}, Spec: policyv1.PodDisruptionBudgetSpec{Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "api"}}}},
+		&autoscalingv2.HorizontalPodAutoscaler{ObjectMeta: metav1.ObjectMeta{Name: "api-hpa", Namespace: "prod"}, Spec: autoscalingv2.HorizontalPodAutoscalerSpec{ScaleTargetRef: autoscalingv2.CrossVersionObjectReference{Kind: "Deployment", Name: "api"}}},
+	)
+	client := &kube.TypedClient{Clientset: clientset}
+	labels := map[string]string{"app": "api", "job": "migration"}
+	services, err := matchingServices(context.Background(), client, "prod", labels)
+	if err != nil || len(services) != 1 || services[0] != "api" {
+		t.Fatalf("matching Service selector was not detected: services=%v err=%v", services, err)
+	}
+	controllers, err := matchingPodControllers(context.Background(), client, "prod", labels)
+	if err != nil || len(controllers) != 4 || controllers[0] != "HorizontalPodAutoscaler/api-hpa" || controllers[1] != "Job/migration" || controllers[2] != "PodDisruptionBudget/api-budget" || controllers[3] != "ReplicaSet/api-rs" {
+		t.Fatalf("matching controller selectors were not detected: controllers=%v err=%v", controllers, err)
+	}
+}
+
+func TestDependencySameNamespaceShadowRequiresCompletePolicyInventoryBeforeCreatingPods(t *testing.T) {
+	clientset := fake.NewSimpleClientset()
+	client := &kube.TypedClient{Clientset: clientset}
+	result, err := Run(context.Background(), client, Request{
+		Namespace: "default", Resource: "Deployment/demo-dependency-fix", SameNamespace: true, Egress: "inherit",
+		Plan:  fix.Plan{Strategy: "env", Guardrails: []string{"operator-selected-connection-target", "shadow-required"}},
+		Patch: "spec:\n  template:\n    spec:\n      containers:\n      - name: app\n        env:\n        - name: DB_HOST\n          value: postgres-svc\n",
+	})
+	if err != nil || result.Status != VerificationBlocked || !strings.Contains(result.FailureSummary, "complete NetworkPolicy API discovery") {
+		t.Fatalf("missing policy inventory must block dependency shadow: result=%#v err=%v", result, err)
+	}
+	pods, listErr := clientset.CoreV1().Pods("default").List(context.Background(), metav1.ListOptions{})
+	if listErr != nil || len(pods.Items) != 0 {
+		t.Fatalf("blocked preflight must create no candidate Pod: pods=%#v err=%v", pods, listErr)
 	}
 }
 
@@ -152,13 +192,16 @@ func TestRunCleansFailedCandidateBeforeBoundedRetry(t *testing.T) {
 		if pod.Labels[labelOriginal] == "" {
 			return false, nil, nil
 		}
+		pod.UID = types.UID("uid-" + pod.Name)
 		candidateCount++
 		pod.UID = types.UID(fmt.Sprintf("uid-candidate-%d", candidateCount))
 		phase, reason, code := corev1.PodSucceeded, "", int32(0)
+		containerStatus := corev1.ContainerStatus{Name: "api", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: reason, ExitCode: code}}}
 		if candidateCount == 1 {
-			phase, reason, code = corev1.PodFailed, "Error", 1
+			phase = corev1.PodPending
+			containerStatus = corev1.ContainerStatus{Name: "api", State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ContainerCreating"}}}
 		}
-		pod.Status = corev1.PodStatus{Phase: phase, ContainerStatuses: []corev1.ContainerStatus{{Name: "api", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: reason, ExitCode: code}}}}}
+		pod.Status = corev1.PodStatus{Phase: phase, ContainerStatuses: []corev1.ContainerStatus{containerStatus}}
 		if err := clientset.Tracker().Create(corev1.SchemeGroupVersion.WithResource("pods"), pod, pod.Namespace); err != nil {
 			return true, nil, err
 		}
@@ -167,14 +210,15 @@ func TestRunCleansFailedCandidateBeforeBoundedRetry(t *testing.T) {
 	ai := &mockAI{patch: "spec:\n  template:\n    spec:\n      containers:\n      - name: api\n        image: repo/api:v3\n"}
 	req := configMapJobRequest(false)
 	req.Retries = 1
+	req.Timeout = 40 * time.Millisecond
 	req.AI = ai
 	req.Redact = true
 	result, err := Run(context.Background(), client, req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !result.Verified || len(result.Attempts) != 2 || !result.Attempts[0].Revised || candidateCount != 2 {
-		t.Fatalf("expected one failed candidate and one verified retry: %#v candidates=%d", result, candidateCount)
+	if result.Verified || result.Status != VerificationInconclusive || !result.RevisedCandidatePassed || !result.CandidatePatchChanged || len(result.Attempts) != 2 || !result.Attempts[0].Inconclusive || !result.Attempts[0].Revised || candidateCount != 2 {
+		t.Fatalf("revised pass must require previewing the changed patch: %#v candidates=%d", result, candidateCount)
 	}
 	firstDelete, secondNamespaceCreate := -1, -1
 	namespaceCreations := 0
@@ -278,6 +322,7 @@ func configMapJobClient(t *testing.T, hasKey bool) (*kube.TypedClient, *fake.Cli
 		if pod.Labels[labelOriginal] == "" {
 			return false, nil, nil
 		}
+		pod.UID = types.UID("uid-" + pod.Name)
 		pod.Status = corev1.PodStatus{Phase: corev1.PodSucceeded, ContainerStatuses: []corev1.ContainerStatus{{Name: "api", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0}}}}}
 		if err := clientset.Tracker().Create(corev1.SchemeGroupVersion.WithResource("pods"), pod, pod.Namespace); err != nil {
 			return true, nil, err
@@ -455,13 +500,13 @@ func TestShadowRejectsEgressAllowBeforeCreatingNamespace(t *testing.T) {
 	}
 }
 
-func TestShadowWithoutProbeImageBlocksBeforeCreatingResources(t *testing.T) {
+func TestShadowWithInvalidProbeImageBlocksBeforeCreatingResources(t *testing.T) {
 	clientset := fake.NewSimpleClientset(&appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Name: "api", Namespace: "prod"},
 		Spec:       appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "api", Image: "repo/api:v1"}}}}},
 	})
 	result, err := Run(context.Background(), &kube.TypedClient{Clientset: clientset}, Request{
-		Namespace: "prod", Resource: "Deployment/api", Timeout: time.Millisecond,
+		Namespace: "prod", Resource: "Deployment/api", Timeout: time.Millisecond, ProbeImage: "probe:latest",
 		Patch: "spec:\n  template:\n    spec:\n      containers:\n      - name: api\n        image: repo/api:v2\n",
 	})
 	if err != nil {

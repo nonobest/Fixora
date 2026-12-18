@@ -64,6 +64,8 @@ type options struct {
 	pdbPolicy                                                               string
 	hpaPolicy                                                               string
 	helmChart, helmRelease, helmEditValues, helmRenderMode, helmKubeVersion string
+	publicChartName, publicChartVersion, publicChartRepo                    string
+	publicChartDefaults                                                     bool
 	helmValues, helmAPIVersions, helmMappings                               listFlag
 	repairBaseline                                                          string
 	repairPolicy                                                            string
@@ -104,9 +106,12 @@ type options struct {
 	branch                                                                  string
 	commit                                                                  bool
 	mcp                                                                     bool
+	mcpReadOnly                                                             bool
+	mcpApply                                                                bool
 	mcpShadow                                                               bool
 	mcpOpenSandbox                                                          bool
 	mcpPRRepo                                                               string
+	mcpSourceRepo                                                           string
 	profile                                                                 string
 	aiBudget                                                                int
 	container                                                               string
@@ -124,6 +129,7 @@ type options struct {
 	sourcePatch                                                             bool
 	startupBaseline                                                         string
 	shadowVerify                                                            bool
+	shadowDeclined                                                          bool
 	shadowTimeout                                                           time.Duration
 	rolloutTimeout                                                          time.Duration
 	shadowRetries                                                           int
@@ -147,6 +153,8 @@ type options struct {
 	askScopeFilters                                                         []string
 	askCoverage                                                             []string
 	askRelatedFindings                                                      []analyzer.Finding
+	askPodName                                                              string
+	askTargetUID                                                            string
 	interactive                                                             bool
 	visited                                                                 map[string]bool
 	promptInput                                                             *bufio.Reader
@@ -212,7 +220,7 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 		if len(args) > 1 && args[1] == "setup" {
 			return runMCPSetup(args[2:], stdout, stderr)
 		}
-		fmt.Fprintln(stderr, "usage: kubectl fixora mcp setup <claude-code|gemini-cli> [flags]")
+		fmt.Fprintln(stderr, "usage: kubectl fixora mcp setup <claude-code|antigravity|codex> [flags]")
 		return 2
 	}
 	{
@@ -234,6 +242,12 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 	if args[0] == "memory" {
 		return runMemory(args[1:], stdout, stderr)
 	}
+	// Keep all registered command syntax intact. Unmatched multi-word input is
+	// treated as a natural-language Ask request, so users can talk to Fixora at
+	// the root prompt without first typing an `ask` subcommand.
+	if (!isRegisteredRootCommand(args[0]) && (len(args) > 1 || strings.ContainsAny(args[0], " \t")) || looksLikeNaturalLanguageCommand(args)) && !strings.HasPrefix(args[0], "-") {
+		return Execute(append([]string{"ask"}, args...), stdout, stderr)
+	}
 
 	cmd := args[0]
 	opts, rest, err := parseFlags(args[1:])
@@ -247,6 +261,35 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 		printHelp(stderr)
 		return 2
 	}
+	// MCP exposes Fixora's complete guarded tool set by default. Operators can
+	// explicitly request a read-only server for investigation-only use.
+	mcpRequested := cmd == "serve" && (opts.mcp || len(rest) > 0 && rest[0] == "--mcp")
+	if mcpRequested {
+		if opts.namespace == "" {
+			opts.allNS = true
+		}
+		// Make Helm source tools available by default for charts in the MCP
+		// process working tree. Operators can point at another local repository.
+		if opts.mcpSourceRepo == "" && !opts.mcpReadOnly {
+			if cwd, err := os.Getwd(); err == nil {
+				opts.mcpSourceRepo = cwd
+			}
+		}
+		if !opts.mcpReadOnly {
+			opts.mcpApply = true
+			opts.mcpShadow = true
+			opts.mcpOpenSandbox = true
+		}
+	}
+	if opts.mcpReadOnly && !mcpRequested {
+		fmt.Fprintln(stderr, "error: --mcp-read-only is supported only by serve --mcp")
+		return 2
+	}
+	if opts.mcpReadOnly && (opts.mcpApply || opts.mcpShadow || opts.mcpOpenSandbox || opts.mcpPRRepo != "" || opts.mcpSourceRepo != "") {
+		fmt.Fprintln(stderr, "error: --mcp-read-only cannot be combined with MCP apply, shadow, sandbox, PR, or Helm source options")
+		return 2
+	}
+	applyAskDefaultScope(cmd, &opts)
 	if (opts.telemetryOptIn || opts.noTelemetry) && cmd != "fix" {
 		fmt.Fprintln(stderr, "error: --telemetry and --no-telemetry are supported only by the fix command")
 		return 2
@@ -255,8 +298,16 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "error: --mcp-open-sandbox is supported only by serve --mcp")
 		return 2
 	}
+	if opts.mcpApply && cmd != "serve" {
+		fmt.Fprintln(stderr, "error: --mcp-apply is supported only by serve --mcp")
+		return 2
+	}
 	if opts.mcpPRRepo != "" && cmd != "serve" {
 		fmt.Fprintln(stderr, "error: --mcp-pr-repo is supported only by serve --mcp")
+		return 2
+	}
+	if opts.mcpSourceRepo != "" && cmd != "serve" {
+		fmt.Fprintln(stderr, "error: --mcp-source-repo is supported only by serve --mcp")
 		return 2
 	}
 	applyWorkflowDefaults(cmd, &opts)
@@ -304,6 +355,25 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 	})
 
 	switch cmd {
+	case "helm-compare":
+		if len(rest) != 1 {
+			fmt.Fprintln(stderr, "usage: kubectl fixora helm compare <kind/name> -n namespace [--chart-repo URL]")
+			return 2
+		}
+		server := mcp.Server{Kubectl: k, Reader: reader, AnalyzerOpt: analyzer.Options{Namespace: opts.namespace}}
+		result, err := server.ComparePublicHelm(ctx, mcp.PublicHelmInput{Resource: rest[0], Namespace: opts.namespace, Chart: opts.publicChartName, Version: opts.publicChartVersion, Release: opts.helmRelease, Repository: opts.publicChartRepo, DefaultsOnly: opts.publicChartDefaults, SkipAI: opts.noAI})
+		if err != nil {
+			fmt.Fprintf(stderr, "error: %v\n", err)
+			return 1
+		}
+		if opts.output == "text" {
+			return printPublicHelmComparison(stdout, result)
+		}
+		code := output.Write(stdout, opts.output, result)
+		if r, ok := result.(map[string]any); ok && r["status"] != "compared" {
+			return 1
+		}
+		return code
 	case "ask":
 		if len(rest) > 0 && rest[0] == "sessions" {
 			clusterID, err := k.ClusterID(ctx)
@@ -318,9 +388,15 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 			}
 			return runAskSessionsCommand(stdout, stderr, clusterID, asksession.Store{Path: path}, rest[1:])
 		}
+		if len(rest) == 0 && opts.interactive && opts.output == "text" {
+			return runAskInteractiveConversation(ctx, stdout, stderr, opts, a, reader, k, "")
+		}
 		if len(rest) == 0 {
 			fmt.Fprintln(stderr, "error: ask requires a natural-language request")
 			return 2
+		}
+		if opts.interactive && opts.output == "text" {
+			return runAskInteractiveConversation(ctx, stdout, stderr, opts, a, reader, k, strings.Join(rest, " "))
 		}
 		return runAskSessionCommand(ctx, stdout, stderr, opts, a, reader, k, strings.Join(rest, " "))
 	case "cleanup":
@@ -346,8 +422,16 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 	case "custom-analyzers":
 		return runCustomAnalyzers(ctx, stdout, stderr, opts, a, rest)
 	case "serve":
+		if opts.mcpApply && !opts.mcp && !(len(rest) > 0 && rest[0] == "--mcp") {
+			fmt.Fprintln(stderr, "error: --mcp-apply requires --mcp")
+			return 2
+		}
 		if opts.mcpPRRepo != "" && !opts.mcp && !(len(rest) > 0 && rest[0] == "--mcp") {
 			fmt.Fprintln(stderr, "error: --mcp-pr-repo requires --mcp")
+			return 2
+		}
+		if opts.mcpSourceRepo != "" && !opts.mcp && !(len(rest) > 0 && rest[0] == "--mcp") {
+			fmt.Fprintln(stderr, "error: --mcp-source-repo requires --mcp")
 			return 2
 		}
 		if opts.mcpOpenSandbox && (!opts.mcpShadow || !opts.mcp && !(len(rest) > 0 && rest[0] == "--mcp")) {
@@ -368,7 +452,7 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 					return 2
 				}
 			}
-			if err := (mcp.Server{Kubectl: k, EnableShadow: opts.mcpShadow, EnableSandbox: opts.mcpOpenSandbox, PullRequestRepo: prRepo, AnalyzerOpt: analyzer.Options{Namespace: opts.namespace, AllNS: opts.allNS, IncludeLogs: opts.includeLogs, Redact: opts.redact, Filters: splitCSV(opts.filters), LabelSelector: opts.labelSelector, CheckSecretKeys: opts.checkSecretKeys, CheckCertExpiry: opts.checkCertExpiry}}).ServeStdio(ctx, os.Stdin, stdout); err != nil {
+			if err := (mcp.Server{Kubectl: k, EnableShadow: opts.mcpShadow, EnableSandbox: opts.mcpOpenSandbox, EnableApply: opts.mcpApply, PullRequestRepo: prRepo, SourceRepo: opts.mcpSourceRepo, AnalyzerOpt: analyzer.Options{Namespace: opts.namespace, AllNS: opts.allNS, IncludeLogs: opts.includeLogs, Redact: opts.redact, Filters: splitCSV(opts.filters), LabelSelector: opts.labelSelector, CheckSecretKeys: opts.checkSecretKeys, CheckCertExpiry: opts.checkCertExpiry}}).ServeStdio(ctx, os.Stdin, stdout); err != nil {
 				fmt.Fprintf(stderr, "error: %v\n", err)
 				return 1
 			}
@@ -691,6 +775,46 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 	}
 }
 
+func isRegisteredRootCommand(command string) bool {
+	switch command {
+	case "ask", "helm", "cleanup", "demo", "ai-doctor", "status", "doctor", "filters", "analyzers", "integrations", "custom-analyzers", "serve", "incidents", "scan", "why", "fix", "repair", "coordinate", "fix-set", "graph", "trace", "storage", "rbac", "dns", "security", "node-pressure", "repo", "validate", "health", "changes", "preflight", "policy-check", "report", "bundle", "cluster", "dashboard", "ui", "watch", "cost", "predict", "lint", "debug", "source":
+		return true
+	default:
+		return false
+	}
+}
+
+func looksLikeNaturalLanguageCommand(args []string) bool {
+	if len(args) < 2 {
+		return false
+	}
+	if strings.HasPrefix(args[1], "-") {
+		return false
+	}
+	switch args[0] {
+	case "why", "fix", "repair":
+		return !strings.Contains(args[1], "/")
+	case "scan", "incidents", "doctor", "status", "health", "cluster", "dashboard", "cost", "predict", "report", "integrations", "filters", "analyzers":
+		return true
+	default:
+		return false
+	}
+}
+
+// Ask searches across namespaces unless the caller explicitly chooses a
+// namespace. This differs from other commands, whose default remains the
+// current kubectl namespace.
+func applyAskDefaultScope(cmd string, opts *options) {
+	if cmd != "ask" || opts == nil {
+		return
+	}
+	if opts.visited["namespace"] || opts.visited["n"] || opts.visited["all-namespaces"] || opts.visited["A"] {
+		return
+	}
+	opts.namespace = ""
+	opts.allNS = true
+}
+
 func parseFlags(args []string) (options, []string, error) {
 	cfg, _ := config.Load()
 	timeout, err := time.ParseDuration(cfg.Timeout)
@@ -770,6 +894,10 @@ func parseFlags(args []string) (options, []string, error) {
 	fs.StringVar(&opts.askSession, "session", "", "resume a saved Ask incident session")
 	fs.StringVar(&opts.repoPath, "repo", "", "local manifest/chart/kustomize repo path")
 	fs.StringVar(&opts.helmChart, "helm-chart", "", "local chart relative to --repo")
+	fs.StringVar(&opts.publicChartName, "chart-name", "", "public Helm chart name")
+	fs.StringVar(&opts.publicChartVersion, "chart-version", "", "exact public Helm chart version")
+	fs.StringVar(&opts.publicChartRepo, "chart-repo", "", "public HTTPS Helm repository or OCI registry path")
+	fs.BoolVar(&opts.publicChartDefaults, "chart-defaults-only", false, "compare chart defaults without reading installed release values")
 	fs.StringVar(&opts.helmRelease, "helm-release", "", "exact Helm release")
 	fs.StringVar(&opts.helmEditValues, "helm-edit-values", "", "last writable values file relative to --repo")
 	fs.StringVar(&opts.helmRenderMode, "helm-render-mode", "", "explicit install or upgrade render mode")
@@ -782,9 +910,12 @@ func parseFlags(args []string) (options, []string, error) {
 	fs.StringVar(&opts.branch, "branch", "", "local git branch to create for PR-ready output")
 	fs.BoolVar(&opts.commit, "commit", false, "commit local repo changes")
 	fs.BoolVar(&opts.mcp, "mcp", false, "serve MCP stdio mode")
-	fs.BoolVar(&opts.mcpShadow, "mcp-shadow", false, "expose explicitly confirmed shadow verification through MCP")
-	fs.BoolVar(&opts.mcpOpenSandbox, "mcp-open-sandbox", false, "expose verified, time-limited MCP sandboxes (requires --mcp-shadow)")
+	fs.BoolVar(&opts.mcpReadOnly, "mcp-read-only", false, "expose only read-only investigation tools through MCP")
+	fs.BoolVar(&opts.mcpApply, "mcp-apply", false, "enable guarded MCP apply (enabled by default with --mcp)")
+	fs.BoolVar(&opts.mcpShadow, "mcp-shadow", false, "enable confirmed MCP shadow verification (enabled by default with --mcp)")
+	fs.BoolVar(&opts.mcpOpenSandbox, "mcp-open-sandbox", false, "enable verified MCP sandboxes (enabled by default with --mcp)")
 	fs.StringVar(&opts.mcpPRRepo, "mcp-pr-repo", "", "enable confirmed MCP PR creation for this local Git repository (remote write)")
+	fs.StringVar(&opts.mcpSourceRepo, "mcp-source-repo", "", "override the default MCP working directory for Helm source preview, shadow verification, and confirmed values-file writes")
 	fs.StringVar(&opts.profile, "profile", "", "AI prompt profile or bundle profile")
 	fs.IntVar(&opts.aiBudget, "ai-budget-tokens", 0, "maximum estimated AI prompt tokens")
 	fs.StringVar(&opts.container, "container", "", "target container for concrete patch generation")
@@ -863,6 +994,11 @@ func parseFlags(args []string) (options, []string, error) {
 
 func normalizeCommand(cmd string, rest []string) (string, []string, error) {
 	switch cmd {
+	case "helm":
+		if len(rest) > 0 && rest[0] == "compare" {
+			return "helm-compare", rest[1:], nil
+		}
+		return "", rest, fmt.Errorf("helm requires the subcommand compare")
 	case "ai":
 		if len(rest) == 1 && rest[0] == "doctor" {
 			return "ai-doctor", nil, nil
@@ -1005,7 +1141,7 @@ func visitedFlags(fs *flag.FlagSet) map[string]bool {
 }
 
 func commandContext(parent context.Context, cmd string, opts options) (context.Context, context.CancelFunc) {
-	if cmd == "serve" || cmd == "watch" || cmd == "cluster" || (cmd == "ui" && opts.tui) || cmd == "fix" {
+	if cmd == "serve" || cmd == "watch" || cmd == "cluster" || (cmd == "ui" && opts.tui) || cmd == "fix" || (cmd == "ask" && opts.interactive) {
 		return parent, func() {}
 	}
 	if opts.timeout > 0 {
@@ -3443,15 +3579,17 @@ Production Kubernetes incident fixer.
 
 Usage:
   kubectl fixora <command> [resource] [flags]
+  kubectl fixora "<plain-language request>"
+  kubectl fixora               Start an interactive Ask conversation on a TTY
 
 Fast incident workflow:
   scan                         List failing workloads, with logs and typed reads by default
   why <kind/name>              Explain root cause, proof, rollback hint, and next step
-  ask <request>                Resolve natural-language intent to a guarded fix preview
+  ask <request>                Investigate Kubernetes questions, use hosted web research, or preview a fix
   fix <kind/name>              Guided walkthrough: root cause -> fix -> shadow -> deliver.
                                Interactive on a TTY; pass -o json or --yes for scripted runs.
   <pod-name>                   Inspect an exact pod without AI target matching
-  <plain-language request>     Match a pod with AI, confirm the target, then inspect it
+  <plain-language request>     Ask Fixora directly without the ask subcommand
     --delivery                 How to ship a proposed fix: patch, cluster, or pr (default: patch).
     --yes                      Confirm shadow verification and non-interactive delivery.
                                (--apply, --source-patch, --gitops are deprecated aliases.)
@@ -3469,13 +3607,16 @@ Specialist workflows:
 
 Setup:
   auth                         Sign in to ChatGPT or configure AI credentials
-  mcp setup                    Add Fixora to Claude Code or Gemini CLI
+  mcp setup                    Add Fixora to Claude Code, Antigravity, or Codex
   ai doctor                    Check AI provider setup
   config                       Manage local CLI configuration
   version                      Print version
 
 Examples:
   kubectl fixora scan -A
+  kubectl fixora "what namespaces are in the cluster?"
+  kubectl fixora "why is the payments API failing?"
+  kubectl fixora "find the Kubernetes docs for readiness probe timing"
   kubectl fixora why deployment/api -n prod
   kubectl fixora fix deployment/api -n prod
   kubectl fixora payments-api-7d9f -n payments
@@ -3531,9 +3672,9 @@ Primary commands:
   custom-analyzers list|add|run Manage explicit local custom analyzer executables
   serve [addr]                 Serve a local-only HTTP API for incidents/analyze
   serve --mcp                  Serve a local MCP stdio server for AI assistants
-      --mcp-shadow            Enable the opt-in shadow verification MCP tool
-      --mcp-open-sandbox      Enable verified 30-minute MCP sandboxes (requires --mcp-shadow)
+      --mcp-read-only         Limit MCP to read-only investigation tools
       --mcp-pr-repo           Enable confirmed PR creation from this prepared local repository
+      --mcp-source-repo       Override the default MCP working directory for Helm source tools
   trace <resource>             Debug Ingress/HTTPRoute/Service connectivity path
   storage                      Debug PVC/PV/StorageClass issues
   rbac [sa] [verb] [resource]  Debug service account authorization
@@ -3557,7 +3698,7 @@ Primary commands:
   lint -f path                 Lint manifests, Helm chart, or Kustomize overlay
   version                      Print version
   auth                         Sign in to ChatGPT or configure AI credentials
-  mcp setup                    Add Fixora to Claude Code or Gemini CLI
+  mcp setup                    Add Fixora to Claude Code, Antigravity, or Codex
   config view|set|unset|validate|export|reset|path
   cache path|stats|list|purge|clear
   cache add|get|remove         Configure K8sGPT-style remote cache metadata

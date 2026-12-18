@@ -11,6 +11,8 @@ import (
 	"github.com/fixora/kubectl-fixora/internal/analyzer"
 	"github.com/fixora/kubectl-fixora/internal/fix"
 	"github.com/fixora/kubectl-fixora/internal/shadow"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // TestShadowCleansUpOnFailure is the load-bearing case. A failed shadow run
@@ -115,4 +117,37 @@ func TestShadowLeavesProductionUntouched(t *testing.T) {
 	}
 
 	requireUnchanged(t, ns, "deployment/shadow-prod", before)
+}
+
+// TestShadowSameNamespaceResolvesEnvFromConfigMap exercises a live API server
+// and kubelet with a whole-ConfigMap envFrom input.
+func TestShadowSameNamespaceResolvesEnvFromConfigMap(t *testing.T) {
+	t.Parallel()
+	ns := newNamespace(t)
+	applyDeployWithMeta(t, ns, "shadow-configmap", nil, nil)
+	c := typedClient(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	_, err := c.Clientset.CoreV1().ConfigMaps(ns).Create(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "app-config", Namespace: ns}, Data: map[string]string{"MODE": "demo"}}, metav1.CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deployment, err := c.Clientset.AppsV1().Deployments(ns).Get(ctx, "shadow-configmap", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deployment.Spec.Template.Spec.Containers[0].EnvFrom = []corev1.EnvFromSource{{ConfigMapRef: &corev1.ConfigMapEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: "app-config"}}}}
+	if _, err = c.Clientset.AppsV1().Deployments(ns).Update(ctx, deployment, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	waitForImagePullFailure(t, ns, "shadow-configmap")
+	finding := analyzer.Finding{Namespace: ns, ResourceKind: "Deployment", ResourceName: "shadow-configmap", Status: "ImagePullBackOff"}
+	patch := "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: shadow-configmap\n  namespace: " + ns + "\nspec:\n  template:\n    spec:\n      containers:\n      - name: api\n        image: registry.k8s.io/pause:3.9\n"
+	res, err := shadow.Run(ctx, c, shadow.Request{Namespace: ns, Resource: "deployment/shadow-configmap", Patch: patch, Finding: finding, Plan: fix.BuildPlan(finding), SameNamespace: true, Egress: "inherit", Timeout: time.Minute, Redact: true})
+	if err != nil {
+		t.Fatalf("shadow verification errored: %v", err)
+	}
+	if !res.Verified || res.Evidence == nil || len(res.Evidence.ConfigMaps) != 1 || res.Evidence.ConfigMaps[0].SourceStatus != "object-present" {
+		t.Fatalf("live envFrom candidate did not verify with ConfigMap evidence: status=%s verified=%t evidence=%#v blockers=%#v", res.Status, res.Verified, res.Evidence, res.Blockers)
+	}
 }

@@ -547,7 +547,16 @@ func (a Analyzer) findingForPod(ctx context.Context, sctx *ScanContext, pod kube
 	// not-ready container declares and the port its readiness probe targets so
 	// the probe inferrer can propose the declared port when they disagree.
 	if status == "ProbeFailure" {
-		f.Evidence = append(f.Evidence, probePortEvidence(pod)...)
+		f.Evidence = append(f.Evidence, probePortEvidence(pod, "readiness")...)
+		f.Evidence = append(f.Evidence, readinessProbePortMismatchEvidence(pod, events)...)
+	}
+	// CrashLoopBackOff is normally review-only. A liveness-port repair is a
+	// narrower exception: require a container-specific liveness failure event,
+	// a single failing liveness probe, and one declared numeric container port
+	// that differs from the probe target. Shadow verification must still prove
+	// the proposed port before delivery.
+	if status == "CrashLoopBackOff" {
+		f.Evidence = append(f.Evidence, livenessProbePortEvidence(pod, events)...)
 	}
 
 	// An ImagePullBackOff pod never starts a container, so there are no logs to
@@ -699,10 +708,9 @@ func envRefEvidence(pod kube.Pod) []Evidence {
 	return nil
 }
 
-// probePortEvidence records the ports the not-ready container declares and the
-// port its readiness probe targets — the two values the probe inferrer
-// compares.
-func probePortEvidence(pod kube.Pod) []Evidence {
+// probePortEvidence records one failing container's declared ports and probe
+// target for deterministic port-mismatch inference.
+func probePortEvidence(pod kube.Pod, kind string) []Evidence {
 	notReady := map[string]bool{}
 	for _, cs := range pod.Status.ContainerStatuses {
 		if !cs.Ready {
@@ -713,16 +721,74 @@ func probePortEvidence(pod kube.Pod) []Evidence {
 		if !notReady[container.Name] {
 			continue
 		}
+		probe := container.ReadinessProbe
+		if kind == "liveness" {
+			probe = container.LivenessProbe
+		}
+		if len(probe) == 0 {
+			continue
+		}
 		ports := make([]string, 0, len(container.Ports))
 		for _, port := range container.Ports {
 			ports = append(ports, strconv.Itoa(port.ContainerPort))
 		}
+		probeKindTitle := "Readiness"
+		if kind == "liveness" {
+			probeKindTitle = "Liveness"
+		}
 		return []Evidence{
+			{Label: "Probe container", Value: container.Name},
+			{Label: "Probe kind", Value: kind},
+			{Label: "Probe handler", Value: probeHandlerKind(probe)},
 			{Label: "Container ports", Value: strings.Join(ports, ",")},
-			{Label: "Readiness probe port", Value: probeTargetPort(container.ReadinessProbe)},
+			{Label: probeKindTitle + " probe port", Value: probeTargetPort(probe)},
 		}
 	}
 	return nil
+}
+
+func livenessProbePortEvidence(pod kube.Pod, events []kube.Event) []Evidence {
+	if probeFailureDiagnosis(pod, "CrashLoopBackOff", events) == "" {
+		return nil
+	}
+	evidence := probePortEvidence(pod, "liveness")
+	if len(evidence) == 0 {
+		return nil
+	}
+	values := map[string]string{}
+	for _, item := range evidence {
+		values[item.Label] = item.Value
+	}
+	ports := splitEvidencePorts(values["Container ports"])
+	probePort := values["Liveness probe port"]
+	if len(ports) != 1 || !isNumericProbePort(ports[0]) || !isNumericProbePort(probePort) || ports[0] == probePort {
+		return nil
+	}
+	return append(evidence, Evidence{Label: "Liveness probe port mismatch", Value: "observed liveness probe port " + probePort + " differs from the only declared container port " + ports[0]})
+}
+
+func probeHandlerKind(probe map[string]any) string {
+	for _, kind := range []string{"httpGet", "tcpSocket"} {
+		if _, ok := probe[kind].(map[string]any); ok {
+			return kind
+		}
+	}
+	return ""
+}
+
+func splitEvidencePorts(value string) []string {
+	ports := []string{}
+	for _, port := range strings.Split(value, ",") {
+		if port = strings.TrimSpace(port); port != "" {
+			ports = append(ports, port)
+		}
+	}
+	return ports
+}
+
+func isNumericProbePort(value string) bool {
+	port, err := strconv.Atoi(value)
+	return err == nil && port > 0 && port <= 65535 && strconv.Itoa(port) == value
 }
 
 // probeTargetPort pulls the port out of an httpGet or tcpSocket probe. The

@@ -69,7 +69,7 @@ func (a openAIResponsesStreamAdapter) Generate(ctx context.Context, request Requ
 	}
 	req.Header.Set("Authorization", "Bearer "+token.AccessToken)
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set("Accept", "text/event-stream, application/json")
 	resp, err := a.httpClient.Do(req)
 	if err != nil {
 		return "", err
@@ -78,10 +78,26 @@ func (a openAIResponsesStreamAdapter) Generate(ctx context.Context, request Requ
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return "", readProviderError(resp)
 	}
-	if contentType := strings.ToLower(resp.Header.Get("Content-Type")); !strings.Contains(contentType, "text/event-stream") {
-		return "", &ProviderError{Kind: ErrorContract}
+	responseBody, err := readProviderResponse(resp)
+	if err != nil {
+		return "", err
 	}
-	return consumeResponsesStream(resp.Body)
+	contentType := strings.ToLower(resp.Header.Get("Content-Type"))
+	if strings.Contains(contentType, "text/event-stream") || looksLikeResponsesEventStream(responseBody) {
+		return consumeResponsesStream(bytes.NewReader(responseBody))
+	}
+	return openAIResponsesOutputText(responseBody)
+}
+
+func looksLikeResponsesEventStream(body []byte) bool {
+	for _, line := range strings.SplitN(string(body), "\n", 16) {
+		line = strings.TrimSpace(strings.TrimPrefix(line, "\ufeff"))
+		if line == "" {
+			continue
+		}
+		return strings.HasPrefix(line, "data:") || strings.HasPrefix(line, "event:") || strings.HasPrefix(line, "id:") || strings.HasPrefix(line, ":")
+	}
+	return false
 }
 
 func consumeResponsesStream(reader io.Reader) (string, error) {
@@ -113,7 +129,7 @@ func consumeResponsesStream(reader io.Reader) (string, error) {
 			} `json:"response"`
 		}
 		if json.Unmarshal([]byte(raw), &event) != nil {
-			streamErr = &ProviderError{Kind: ErrorContract}
+			streamErr = contractError("provider returned a malformed stream event")
 			return
 		}
 		switch event.Type {

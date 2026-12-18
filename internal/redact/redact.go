@@ -2,12 +2,46 @@ package redact
 
 import (
 	"bytes"
+	"encoding/json"
 	"math"
 	"regexp"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 )
+
+// JSON redacts structured Kubernetes data without rewriting JSON syntax.
+func JSON(value []byte) ([]byte, error) {
+	var decoded any
+	if err := json.Unmarshal(value, &decoded); err != nil {
+		return nil, err
+	}
+	redactObject(decoded, nil)
+	var redactStrings func(any) any
+	redactStrings = func(v any) any {
+		switch item := v.(type) {
+		case string:
+			return Text(item)
+		case map[string]any:
+			for key, child := range item {
+				switch strings.ToLower(key) {
+				case "secret", "passwd", "api_key", "api-key", "authorization":
+					if _, ok := child.(string); ok {
+						item[key] = "[REDACTED]"
+						continue
+					}
+				}
+				item[key] = redactStrings(child)
+			}
+		case []any:
+			for i, child := range item {
+				item[i] = redactStrings(child)
+			}
+		}
+		return v
+	}
+	return json.Marshal(redactStrings(decoded))
+}
 
 type rule struct {
 	pattern     *regexp.Regexp

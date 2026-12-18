@@ -23,7 +23,7 @@ func (s stubInferrer) Infer(_ context.Context, _ kubeReader, _ analyzer.Finding,
 
 func TestConcreteReturnsOriginalWhenNoInferrerHandles(t *testing.T) {
 	plan := fix.Plan{Strategy: "image", PatchTemplate: "image: TODO_PINNED_MULTI_ARCH_IMAGE"}
-	got, ok := concreteWith(context.Background(), nil, analyzer.Finding{}, plan, nil)
+	got, ok := concreteWith(context.Background(), nil, analyzer.Finding{}, plan, nil, false)
 	if ok {
 		t.Fatal("no inferrer registered, want ok=false")
 	}
@@ -35,7 +35,7 @@ func TestConcreteReturnsOriginalWhenNoInferrerHandles(t *testing.T) {
 func TestConcreteReturnsOriginalWhenInferrerDeclines(t *testing.T) {
 	plan := fix.Plan{Strategy: "image", PatchTemplate: "image: TODO_PINNED_MULTI_ARCH_IMAGE"}
 	set := []Inferrer{stubInferrer{name: "image", handles: true, ok: false}}
-	got, ok := concreteWith(context.Background(), nil, analyzer.Finding{}, plan, set)
+	got, ok := concreteWith(context.Background(), nil, analyzer.Finding{}, plan, set, false)
 	if ok || got.PatchTemplate != plan.PatchTemplate {
 		t.Fatal("declining inferrer must leave the plan untouched")
 	}
@@ -51,7 +51,7 @@ func TestConcreteReturnsOriginalWhenResultNotApplyEligible(t *testing.T) {
 		name: "runtime", handles: true, ok: true,
 		result: Result{Options: fix.ConcreteOptions{Container: "app"}},
 	}}
-	got, ok := concreteWith(context.Background(), nil, analyzer.Finding{}, plan, set)
+	got, ok := concreteWith(context.Background(), nil, analyzer.Finding{}, plan, set, false)
 	if ok {
 		t.Fatal("non-apply-eligible result must not be adopted")
 	}

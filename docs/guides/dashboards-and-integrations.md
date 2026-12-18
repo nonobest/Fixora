@@ -18,7 +18,7 @@ kubectl fixora ui --tui -n prod
 kubectl fixora cluster
 ```
 
-In v0.8.0, running `kubectl fixora` with no command opens the older dashboard. A command chooser is **Upcoming** on [the development branch](https://github.com/baka126/fixora-cli/tree/codex/production-hardening).
+In v0.8.0, running `kubectl fixora` with no command opens the older dashboard. Current `main` opens a command chooser; this change is not in the v0.8.1 release binary.
 
 ## Optional integrations
 

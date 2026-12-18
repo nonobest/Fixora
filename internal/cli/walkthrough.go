@@ -91,7 +91,19 @@ func runFixWalkthrough(ctx context.Context, stdout, stderr io.Writer, opts optio
 	// open the patch in an editor first.
 	var proceed, edit bool
 	if opts.shadowVerify {
-		proceed, edit = termui.ConfirmShadowOrEdit(in, stdout)
+		switch termui.PromptShadowChoice(in, stdout) {
+		case termui.ShadowCancel:
+			fmt.Fprintln(stdout, "fix cancelled")
+			return 0
+		case termui.ShadowSkip:
+			opts.shadowVerify = false
+			opts.shadowDeclined = true
+			proceed = true
+		case termui.ShadowEdit:
+			proceed, edit = true, true
+		case termui.ShadowRun:
+			proceed = true
+		}
 	} else {
 		proceed, edit = termui.ConfirmProceedOrEdit(in, stdout)
 	}
@@ -125,12 +137,12 @@ func runFixWalkthrough(ctx context.Context, stdout, stderr io.Writer, opts optio
 		result = res
 	} else {
 		fmt.Fprintln(stdout, "\nStep 3/4  Shadow validation")
-		fmt.Fprintln(stdout, "  skipped (--no-shadow); delivering an unverified patch.")
+		fmt.Fprintln(stdout, "  skipped by choice; patch is unverified.")
 	}
 
 	// Step 4/4 — Deliver.
 	fmt.Fprintln(stdout, "\nStep 4/4  Deliver")
-	return deliverWalkthrough(ctx, stdout, stderr, opts, k, finding, plan, result, false)
+	return deliverWalkthrough(ctx, stdout, stderr, opts, k, finding, plan, result, opts.shadowDeclined)
 }
 
 // deliverWalkthrough prompts for a delivery mode and routes through the shared
@@ -161,6 +173,9 @@ func deliverWalkthrough(ctx context.Context, stdout, stderr io.Writer, opts opti
 	case termui.DeliverCluster:
 		if reviewOnly {
 			return fail(stderr, "this review-only patch cannot be applied directly", "choose PR or patch-file delivery")
+		}
+		if opts.shadowDeclined {
+			return fail(stderr, "cluster delivery requires successful shadow verification", "re-run the fix and choose shadow validation, or deliver the patch for manual review")
 		}
 		mode = shadow.DeliveryCluster
 	case termui.DeliverPR:

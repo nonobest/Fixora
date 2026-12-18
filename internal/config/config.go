@@ -575,7 +575,7 @@ func Validate(cfg Config) ValidationResult {
 // AIProviders returns the provider IDs accepted by configuration validation.
 // Keep this list in sync with the AI adapter matrix.
 func AIProviders() []string {
-	return []string{"openai", "ollama", "anthropic", "gemini", "google", "groq", "localai", "azureopenai", "customrest", "cohere", "huggingface", "googlevertexai", "amazonbedrock", "amazonbedrockconverse", "amazonsagemaker", "oci", "watsonxai", "ibmwatsonxai", "noop"}
+	return []string{"openai", "chatgpt", "ollama", "anthropic", "gemini", "google", "groq", "localai", "azureopenai", "customrest", "cohere", "huggingface", "googlevertexai", "amazonbedrock", "amazonbedrockconverse", "amazonsagemaker", "oci", "watsonxai", "ibmwatsonxai", "noop"}
 }
 
 func FirstNonEmpty(values ...string) string {

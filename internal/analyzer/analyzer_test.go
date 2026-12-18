@@ -949,15 +949,15 @@ func TestProbePortEvidenceComparesDeclaredAndProbePort(t *testing.T) {
 			"httpGet": map[string]any{"path": "/", "port": float64(80)},
 		},
 	}}
-	got := probePortEvidence(pod)
-	if len(got) != 2 {
-		t.Fatalf("want two evidences, got %+v", got)
+	got := probePortEvidence(pod, "readiness")
+	if len(got) != 5 || got[0].Label != "Probe container" || got[0].Value != "web-app" {
+		t.Fatalf("want container, probe kind, handler, declared and target port evidence, got %+v", got)
 	}
-	if got[0].Value != "8080" {
-		t.Fatalf("declared ports: want 8080, got %q", got[0].Value)
+	if got[3].Value != "8080" {
+		t.Fatalf("declared ports: want 8080, got %q", got[3].Value)
 	}
-	if got[1].Value != "80" {
-		t.Fatalf("probe port: want 80, got %q", got[1].Value)
+	if got[4].Value != "80" {
+		t.Fatalf("probe port: want 80, got %q", got[4].Value)
 	}
 }
 

@@ -98,6 +98,12 @@ func TestBaselineSingleDocumentSizeAndSecretRefusals(t *testing.T) {
 	if _, err := ReadBaseline(baselineFile(t, baselineYAML)); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := ParseBaseline([]byte(baselineYAML)); err != nil {
+		t.Fatalf("in-memory MCP baseline rejected: %v", err)
+	}
+	if _, err := ParseBaseline([]byte(baselineYAML + "---\n{}\n")); err == nil {
+		t.Fatal("in-memory multi-document baseline accepted")
+	}
 	for _, text := range []string{baselineYAML + "---\n{}\n", strings.Repeat("x", 1024*1024+1), baselineYAML + "        envFrom: [{secretRef: {name: private}}]\n", "{}"} {
 		if _, err := ReadBaseline(baselineFile(t, text)); err == nil {
 			t.Fatal("invalid baseline accepted")

@@ -76,61 +76,83 @@ type ProgressEvent struct {
 type ProgressFunc func(ProgressEvent)
 
 type Request struct {
-	Namespace      string
-	Resource       string
-	Patch          string
-	Finding        analyzer.Finding
-	Plan           fix.Plan
-	Timeout        time.Duration
-	Retries        int
-	Keep           bool
-	KeepOnVerified bool
-	Egress         string
-	ProbeImage     string
-	Delivery       DeliveryMode
-	RepoPath       string
-	Branch         string
-	PRBase         string
-	PRTitle        string
-	OutFile        string
-	ApplyDryRun    bool
-	Redact         bool
-	AI             ai.Provider
-	Progress       ProgressFunc
+	Namespace                    string
+	Resource                     string
+	Patch                        string
+	SameNamespace                bool
+	ContinueWithoutNetworkPolicy bool
+	Finding                      analyzer.Finding
+	Plan                         fix.Plan
+	Timeout                      time.Duration
+	Retries                      int
+	Keep                         bool
+	KeepOnVerified               bool
+	Egress                       string
+	ProbeImage                   string
+	Delivery                     DeliveryMode
+	RepoPath                     string
+	Branch                       string
+	PRBase                       string
+	PRTitle                      string
+	OutFile                      string
+	ApplyDryRun                  bool
+	Redact                       bool
+	AI                           ai.Provider
+	Progress                     ProgressFunc
 }
 
 type Result struct {
-	PolicyReceipt      *repairpolicy.Receipt `json:"-"`
-	PolicySummary      *repairpolicy.Summary `json:"policySummary,omitempty"`
-	LiveVerification   string                `json:"liveVerification,omitempty"`
-	LiveSummary        string                `json:"liveSummary,omitempty"`
-	Verified           bool                  `json:"verified"`
-	Status             VerificationStatus    `json:"status"`
-	IsolationNamespace string                `json:"isolationNamespace,omitempty"`
-	IsolationUID       string                `json:"isolationUID,omitempty"`
-	Isolation          *IsolationReport      `json:"isolation,omitempty"`
-	Parity             int                   `json:"parity"`
-	OperationalParity  int                   `json:"operationalParity"`
-	ParityAssessment   *ParityAssessment     `json:"parityAssessment,omitempty"`
-	EvidenceModule     *EvidenceModuleResult `json:"evidenceModule,omitempty"`
-	Resource           string                `json:"resource"`
-	Namespace          string                `json:"namespace"`
-	CloneName          string                `json:"cloneName,omitempty"`
-	CloneUID           string                `json:"cloneUID,omitempty"`
-	NetworkPolicyName  string                `json:"networkPolicyName,omitempty"`
-	Delivery           string                `json:"delivery,omitempty"`
-	PRURL              string                `json:"prUrl,omitempty"`
-	Attempts           []Attempt             `json:"attempts"`
-	Warnings           []string              `json:"warnings,omitempty"`
-	Cleanup            []string              `json:"cleanup,omitempty"`
-	VerifiedPatch      string                `json:"verifiedPatch,omitempty"`
-	FailureClass       string                `json:"failureClass,omitempty"`
-	FailureSummary     string                `json:"failureSummary,omitempty"`
-	Evidence           *FailureEvidence      `json:"evidence,omitempty"`
+	Blockers               []CapabilityBlocker   `json:"blockers,omitempty"`
+	WorkloadHealth         *WorkloadHealth       `json:"workloadHealth,omitempty"`
+	PolicyReceipt          *repairpolicy.Receipt `json:"-"`
+	PolicySummary          *repairpolicy.Summary `json:"policySummary,omitempty"`
+	LiveVerification       string                `json:"liveVerification,omitempty"`
+	LiveSummary            string                `json:"liveSummary,omitempty"`
+	Verified               bool                  `json:"verified"`
+	CandidatePatchChanged  bool                  `json:"candidatePatchChanged,omitempty"`
+	RevisedCandidatePassed bool                  `json:"revisedCandidatePassed,omitempty"`
+	Status                 VerificationStatus    `json:"status"`
+	IsolationNamespace     string                `json:"isolationNamespace,omitempty"`
+	IsolationUID           string                `json:"isolationUID,omitempty"`
+	Isolation              *IsolationReport      `json:"isolation,omitempty"`
+	Parity                 int                   `json:"parity"`
+	OperationalParity      int                   `json:"operationalParity"`
+	ParityAssessment       *ParityAssessment     `json:"parityAssessment,omitempty"`
+	EvidenceModule         *EvidenceModuleResult `json:"evidenceModule,omitempty"`
+	Resource               string                `json:"resource"`
+	Namespace              string                `json:"namespace"`
+	CloneName              string                `json:"cloneName,omitempty"`
+	CloneUID               string                `json:"cloneUID,omitempty"`
+	NetworkPolicyName      string                `json:"networkPolicyName,omitempty"`
+	Delivery               string                `json:"delivery,omitempty"`
+	PRURL                  string                `json:"prUrl,omitempty"`
+	Attempts               []Attempt             `json:"attempts"`
+	Warnings               []string              `json:"warnings,omitempty"`
+	Cleanup                []string              `json:"cleanup,omitempty"`
+	VerifiedPatch          string                `json:"verifiedPatch,omitempty"`
+	FailureClass           string                `json:"failureClass,omitempty"`
+	FailureSummary         string                `json:"failureSummary,omitempty"`
+	Evidence               *FailureEvidence      `json:"evidence,omitempty"`
 	// Caveats lists non-blocked production surfaces a PASS did not actually
 	// exercise. It lowers stated confidence only; it never feeds the apply gate
 	// (fix.Plan.ApplyEligible).
 	Caveats []string `json:"caveats,omitempty"`
+}
+
+// CapabilityBlocker explains a machine-actionable reason shadow verification
+// could not test a reviewed candidate.
+type CapabilityBlocker struct {
+	Code       string `json:"code"`
+	Summary    string `json:"summary"`
+	NextAction string `json:"nextAction,omitempty"`
+}
+
+type WorkloadHealth struct {
+	Status   string `json:"status"`
+	Phase    string `json:"phase,omitempty"`
+	Ready    bool   `json:"ready"`
+	Restarts int    `json:"restarts"`
+	Summary  string `json:"summary,omitempty"`
 }
 
 type IsolationReport struct {
@@ -140,19 +162,20 @@ type IsolationReport struct {
 }
 
 type Attempt struct {
-	Number         int                   `json:"number"`
-	CloneName      string                `json:"cloneName"`
-	Phase          string                `json:"phase"`
-	Ready          bool                  `json:"ready"`
-	Inconclusive   bool                  `json:"inconclusive,omitempty"`
-	Restarts       int                   `json:"restarts"`
-	ExitReason     string                `json:"exitReason,omitempty"`
-	Logs           []string              `json:"logs,omitempty"`
-	Events         []string              `json:"events,omitempty"`
-	Revised        bool                  `json:"revised,omitempty"`
-	Message        string                `json:"message,omitempty"`
-	Evidence       *FailureEvidence      `json:"evidence,omitempty"`
-	EvidenceModule *EvidenceModuleResult `json:"evidenceModule,omitempty"`
+	Number          int                   `json:"number"`
+	CloneName       string                `json:"cloneName"`
+	Phase           string                `json:"phase"`
+	Ready           bool                  `json:"ready"`
+	Inconclusive    bool                  `json:"inconclusive,omitempty"`
+	Restarts        int                   `json:"restarts"`
+	ExitReason      string                `json:"exitReason,omitempty"`
+	Logs            []string              `json:"logs,omitempty"`
+	Events          []string              `json:"events,omitempty"`
+	Revised         bool                  `json:"revised,omitempty"`
+	RevisionSummary string                `json:"revisionSummary,omitempty"`
+	Message         string                `json:"message,omitempty"`
+	Evidence        *FailureEvidence      `json:"evidence,omitempty"`
+	EvidenceModule  *EvidenceModuleResult `json:"evidenceModule,omitempty"`
 }
 
 // EvidenceModuleResult is a bounded, value-free summary of the failure-specific
@@ -176,6 +199,7 @@ type ParityDeduction struct {
 }
 
 type FailureEvidence struct {
+	RepairCheck          *RepairCheckEvidence         `json:"repairCheck,omitempty"`
 	Containers           []ContainerEvidence          `json:"containers,omitempty"`
 	Probes               []ProbeEvidence              `json:"probes,omitempty"`
 	ProbeFailureEvents   []string                     `json:"probeFailureEvents,omitempty"`
@@ -187,6 +211,13 @@ type FailureEvidence struct {
 	MemoryMetricsStatus  string                       `json:"memoryMetricsStatus,omitempty"`
 	MemoryCurve          []MemorySample               `json:"memoryCurve,omitempty"`
 	MemoryAssessment     *MemoryAssessment            `json:"memoryAssessment,omitempty"`
+}
+
+// RepairCheckEvidence contains no environment values or command output.
+type RepairCheckEvidence struct {
+	Kind      string `json:"kind"`
+	Container string `json:"container"`
+	Status    string `json:"status"`
 }
 
 // SecretReferenceEvidence records only reference metadata. Secret data is never read.
@@ -224,6 +255,7 @@ type ProbeEvidence struct {
 type ConfigMapReferenceEvidence struct {
 	Container           string `json:"container,omitempty"`
 	EnvironmentVariable string `json:"environmentVariable,omitempty"`
+	ReferenceType       string `json:"referenceType,omitempty"`
 	Name                string `json:"name"`
 	Key                 string `json:"key,omitempty"`
 	SourceStatus        string `json:"sourceStatus"`

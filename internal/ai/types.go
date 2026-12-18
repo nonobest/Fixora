@@ -52,6 +52,7 @@ type ProviderError struct {
 	StatusCode int
 	Code       string
 	Param      string
+	Reason     string
 	RequestID  string
 	RetryAfter time.Duration
 }
@@ -86,6 +87,9 @@ func (e *ProviderError) summary() string {
 		message = "AI provider response exceeds the 1 MiB safety limit"
 	default:
 		message = "AI provider request failed"
+	}
+	if e.Reason != "" {
+		message += ": " + e.Reason
 	}
 	if e.StatusCode > 0 {
 		message += fmt.Sprintf(" (HTTP %d", e.StatusCode)

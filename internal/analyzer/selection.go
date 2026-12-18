@@ -20,7 +20,10 @@ func AskFiltersForRequest(request string, quick bool) []string {
 	text := strings.ToLower(strings.TrimSpace(request))
 	if text == "" || containsAnyText(text,
 		"everything", "all analyzers", "all issues", "all problems", "all resources",
+		"what are the namespaces", "what namespaces", "list namespaces", "show namespaces", "namespace names", "how many namespaces",
 		"across the cluster", "cluster-wide", "whole cluster", "entire cluster",
+		"what workloads are failing", "which workloads are failing", "what workloads are unhealthy", "which workloads are unhealthy",
+		"what is failing in my cluster", "what's failing in my cluster", "what needs attention in my cluster",
 		"what is unhealthy", "what's unhealthy", "cluster health", "overall health",
 		"what is configured", "what's configured", "cluster overview", "namespace overview",
 		"what resources are running", "what is running in", "what's running in",
@@ -81,8 +84,14 @@ func SmartFiltersFor(resource, status string) []string {
 		return add("node", "pdb")
 	case containsAnyText(text, "job", "cronjob"):
 		return add("job", "cronjob")
-	case containsAnyText(text, "statefulset", "daemonset", "replicaset", "deployment", "deploy"):
-		return add(kind, "service", "hpa", "pdb")
+	case containsAnyText(text, "deployment", "deploy"):
+		return add("deployment", "service", "hpa", "pdb")
+	case containsAnyText(text, "statefulset"):
+		return add("statefulset", "pvc", "storage")
+	case containsAnyText(text, "daemonset"):
+		return add("daemonset", "node")
+	case containsAnyText(text, "replicaset"):
+		return add("replicaset", "deployment")
 	default:
 		return DefaultIncidentFilters(true)
 	}

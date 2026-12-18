@@ -186,22 +186,31 @@ func TestPrepareShadowConfigMapsMergesReferencesAndCapsSize(t *testing.T) {
 	}
 }
 
-func TestPrepareShadowConfigMapsRejectsUnsupportedDependencies(t *testing.T) {
-	clientset := corefake.NewSimpleClientset(&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "api-config", Namespace: "prod"}, Data: map[string]string{"MODE": "prod"}})
+func TestPrepareShadowConfigMapsSupportsEnvFromVolumesOptionalAndBinaryData(t *testing.T) {
+	clientset := corefake.NewSimpleClientset(&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "api-config", Namespace: "prod"}, Data: map[string]string{"MODE": "prod", "OTHER": "value"}, BinaryData: map[string][]byte{"blob": []byte{0, 1, 2}}})
 	client := &kube.TypedClient{Clientset: clientset}
 	optional := true
-	tests := map[string]*corev1.Pod{
-		"optional key": {Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "api", Env: []corev1.EnvVar{{Name: "MODE", ValueFrom: &corev1.EnvVarSource{ConfigMapKeyRef: &corev1.ConfigMapKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "api-config"}, Key: "MODE", Optional: &optional}}}}}}}},
-		"envFrom":      {Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "api", EnvFrom: []corev1.EnvFromSource{{ConfigMapRef: &corev1.ConfigMapEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: "api-config"}}}}}}}},
-		"volume":       {Spec: corev1.PodSpec{Volumes: []corev1.Volume{{Name: "config", VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: "api-config"}}}}}}},
+	pod := &corev1.Pod{Spec: corev1.PodSpec{
+		Containers: []corev1.Container{{Name: "api", EnvFrom: []corev1.EnvFromSource{{ConfigMapRef: &corev1.ConfigMapEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: "api-config"}}}}, Env: []corev1.EnvVar{{Name: "MISSING", ValueFrom: &corev1.EnvVarSource{ConfigMapKeyRef: &corev1.ConfigMapKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "missing-config"}, Key: "MODE", Optional: &optional}}}}}},
+		Volumes:    []corev1.Volume{{Name: "config", VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{Sources: []corev1.VolumeProjection{{ConfigMap: &corev1.ConfigMapProjection{LocalObjectReference: corev1.LocalObjectReference{Name: "api-config"}, Items: []corev1.KeyToPath{{Key: "blob", Path: "blob"}}}}}}}}},
+	}}
+	prepared, err := prepareShadowConfigMaps(context.Background(), client, "prod", "shadow", pod)
+	if err != nil || len(prepared.Limitations) != 0 || !prepared.Copied {
+		t.Fatalf("supported ConfigMap forms should stage cleanly: prepared=%#v err=%v", prepared, err)
 	}
-	for name, pod := range tests {
-		t.Run(name, func(t *testing.T) {
-			prepared, err := prepareShadowConfigMaps(context.Background(), client, "prod", "shadow-"+strings.ReplaceAll(name, " ", "-"), pod)
-			if err != nil || len(prepared.Limitations) == 0 || prepared.Copied {
-				t.Fatalf("unsupported dependency must fail closed: prepared=%#v err=%v", prepared, err)
-			}
-		})
+	shadowMap, err := clientset.CoreV1().ConfigMaps("shadow").Get(context.Background(), "api-config", metav1.GetOptions{})
+	if err != nil || len(shadowMap.Data) != 2 || len(shadowMap.BinaryData["blob"]) != 3 {
+		t.Fatalf("envFrom and projected keys were not staged: configMap=%#v err=%v", shadowMap, err)
+	}
+	if len(prepared.Evidence) != 3 || prepared.Evidence[1].SandboxStatus != "optional-absent" {
+		t.Fatalf("optional missing ConfigMap should be represented without blocking: %#v", prepared.Evidence)
+	}
+}
+
+func TestCapabilityBlockersHaveCodesAndRecoveryActions(t *testing.T) {
+	blockers := capabilityBlockers([]string{"required key MODE is missing from ConfigMap app-config", "shadow ConfigMap key-copy limit exceeded (32 keys maximum)"})
+	if len(blockers) != 2 || blockers[0].Code != "configmap-dependency-unavailable" || blockers[0].NextAction == "" || blockers[1].Code != "configmap-copy-bound-exceeded" {
+		t.Fatalf("expected actionable structured blockers, got %#v", blockers)
 	}
 }
 

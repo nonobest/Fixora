@@ -20,12 +20,11 @@ func (probeInferrer) Handles(plan fix.Plan) bool {
 	return strings.EqualFold(plan.Strategy, "probe")
 }
 
-// Infer proposes the container's only declared port when the readiness probe
-// targets a different numeric port. It declines on anything ambiguous or
-// already-correct: zero or several declared ports, a probe that already
-// matches, a named probe port (a resolving name is not a misconfiguration), or
-// a declared value that is not a plain positive integer — that value is
-// substituted textually into the patch, so a stray newline would inject YAML.
+// Infer proposes the container's only declared port when a readiness probe
+// mismatch is observed, or when a container-specific liveness failure has
+// proven a liveness-port mismatch. It declines on ambiguous or already-correct
+// evidence; the numeric value is substituted into YAML, so non-numeric ports
+// are rejected.
 func (probeInferrer) Infer(_ context.Context, _ kubeReader, f analyzer.Finding, _ fix.Plan) (Result, bool, error) {
 	container := ContainerName(f)
 	if container == "" {
@@ -35,7 +34,26 @@ func (probeInferrer) Infer(_ context.Context, _ kubeReader, f analyzer.Finding, 
 	if len(declared) != 1 {
 		return Result{}, false, nil
 	}
-	probePort := strings.TrimSpace(EvidenceValue(f, "Readiness probe port"))
+	kind := strings.TrimSpace(EvidenceValue(f, "Probe kind"))
+	portLabel := "Readiness probe port"
+	if kind == "liveness" {
+		if !hasEvidenceLabel(f, "Liveness probe port mismatch") {
+			return Result{}, false, nil
+		}
+		portLabel = "Liveness probe port"
+	} else if kind != "" && kind != "readiness" {
+		return Result{}, false, nil
+	}
+	if kind == "readiness" && !hasEvidenceLabel(f, "Readiness probe port mismatch") {
+		return Result{}, false, nil
+	}
+	probePort := ""
+	for _, evidence := range f.Evidence {
+		if evidence.Label == portLabel {
+			probePort = strings.TrimSpace(evidence.Value)
+			break
+		}
+	}
 	if !isNumericPort(probePort) {
 		// Empty, or a named port like "http": nothing numeric to correct.
 		return Result{}, false, nil
@@ -48,9 +66,25 @@ func (probeInferrer) Infer(_ context.Context, _ kubeReader, f analyzer.Finding, 
 		Options:   fix.ConcreteOptions{Container: container, ProbePort: target},
 		Guardrail: "inferred-probe-from-containerport",
 		Warning: fmt.Sprintf(
-			"Container %s declares only port %s but its readiness probe targets %s; probe port changed to %s — confirm the probe path is served there.",
-			container, target, probePort, target),
+			"Container %s declares only port %s but its %s probe targets %s; verify the proposed port %s in shadow.",
+			container, target, firstProbeKind(kind), probePort, target),
 	}, true, nil
+}
+
+func firstProbeKind(kind string) string {
+	if kind == "liveness" {
+		return kind
+	}
+	return "readiness"
+}
+
+func hasEvidenceLabel(f analyzer.Finding, label string) bool {
+	for _, item := range f.Evidence {
+		if item.Label == label {
+			return true
+		}
+	}
+	return false
 }
 
 // splitPorts turns a comma-separated evidence value into a trimmed list.

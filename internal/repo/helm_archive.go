@@ -11,6 +11,10 @@ import (
 )
 
 func validateHelmArchive(data []byte) error {
+	return validateHelmArchiveMode(data, false)
+}
+
+func validateHelmArchiveMode(data []byte, publicReference bool) error {
 	gz, err := gzip.NewReader(bytes.NewReader(data))
 	if err != nil {
 		return errors.New("chart archive is invalid")
@@ -46,6 +50,9 @@ func validateHelmArchive(data []byte) error {
 		}
 		if strings.HasSuffix(clean, ".tgz") {
 			return errors.New("nested chart archives require source review")
+		}
+		if publicReference && strings.Contains(clean, "/templates/") {
+			continue
 		}
 		if err = validateHelmSourceFile(clean, raw); err != nil {
 			return err

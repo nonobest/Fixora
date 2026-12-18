@@ -1,0 +1,10 @@
+cluster_name = "fixora-test"
+
+# Set this only if the Terraform runner's current public IPv4 address is not
+# the address from which you will use kubectl. Never use 0.0.0.0/0.
+# cluster_endpoint_public_access_cidrs = ["203.0.113.10/32", "203.0.113.20/32"]
+
+# Optional overrides. Defaults are two available AZs in us-east-1 and two
+# t3.medium worker nodes.
+# availability_zones = ["us-east-1a", "us-east-1b"]
+# node_instance_type = "t3.medium"

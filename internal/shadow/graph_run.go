@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -143,7 +142,7 @@ func RunGraph(ctx context.Context, client *kube.TypedClient, req GraphRequest) (
 	defer cancelRun()
 	ctx = runCtx
 	if strings.TrimSpace(req.ProbeImage) == "" {
-		req.ProbeImage = os.Getenv("FIXORA_SHADOW_PROBE_IMAGE")
+		req.ProbeImage = configuredProbeImage()
 	}
 	if err := validateProbeImage(req.ProbeImage); err != nil {
 		result.Status = VerificationInconclusive

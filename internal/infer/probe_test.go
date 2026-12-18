@@ -18,6 +18,8 @@ func probeFinding(declared, probePort string) analyzer.Finding {
 		Status: "ProbeFailure",
 		Evidence: []analyzer.Evidence{
 			{Label: "Container image web-app", Value: "python:3.9-slim"},
+			{Label: "Probe kind", Value: "readiness"},
+			{Label: "Readiness probe port mismatch", Value: "observed connection refused"},
 			{Label: "Container ports", Value: declared},
 			{Label: "Readiness probe port", Value: probePort},
 		},
@@ -102,6 +104,8 @@ func TestProbeInferrerConcretePlanIsApplyEligible(t *testing.T) {
 		Status: "ProbeFailure",
 		Evidence: []analyzer.Evidence{
 			{Label: "Container image web-app", Value: "python:3.9-slim"},
+			{Label: "Probe kind", Value: "readiness"},
+			{Label: "Readiness probe port mismatch", Value: "observed connection refused"},
 			{Label: "Container ports", Value: "8080"},
 			{Label: "Readiness probe port", Value: "80"},
 		},
@@ -116,5 +120,31 @@ func TestProbeInferrerConcretePlanIsApplyEligible(t *testing.T) {
 	}
 	if strings.Contains(got.PatchTemplate, "TODO_") {
 		t.Fatalf("patch still has an unsubstituted placeholder:\n%s", got.PatchTemplate)
+	}
+}
+
+func TestProbeInferrerConcretizesProvenLivenessPortMismatch(t *testing.T) {
+	f := analyzer.Finding{
+		ResourceKind: "Deployment", ResourceName: "runtime-liveness", Namespace: "default", Status: "CrashLoopBackOff",
+		Evidence: []analyzer.Evidence{
+			{Label: "Container image http-app", Value: "python:3.12-slim"},
+			{Label: "Probe kind", Value: "liveness"},
+			{Label: "Probe handler", Value: "httpGet"},
+			{Label: "Container ports", Value: "9090"},
+			{Label: "Liveness probe port", Value: "9091"},
+			{Label: "Liveness probe port mismatch", Value: "observed mismatch"},
+		},
+	}
+	plan := fix.BuildPlan(f)
+	got, ok := Concrete(context.Background(), nil, f, plan)
+	if !ok || !got.ApplyEligible || !strings.Contains(got.PatchTemplate, "livenessProbe:") || !strings.Contains(got.PatchTemplate, "port: 9090") {
+		t.Fatalf("want an inferred, shadow-gated liveness-port patch: ok=%v plan=%#v", ok, got)
+	}
+}
+
+func TestProbeInferrerDoesNotConcretizeGenericCrashLoop(t *testing.T) {
+	f := analyzer.Finding{Status: "CrashLoopBackOff", Evidence: []analyzer.Evidence{{Label: "Container ports", Value: "9090"}, {Label: "Liveness probe port", Value: "9091"}}}
+	if _, ok, _ := (probeInferrer{}).Infer(context.Background(), nil, f, fix.Plan{Strategy: "probe"}); ok {
+		t.Fatal("liveness mismatch without the analyzer's specific failure evidence must decline")
 	}
 }

@@ -219,18 +219,17 @@ func configMapReferenceEvidence(ctx context.Context, c *kube.TypedClient, namesp
 type shadowConfigMapReference struct {
 	container           string
 	environmentVariable string
+	referenceType       string
 	name                string
 	key                 string
+	optional            bool
 }
 
 func prepareShadowConfigMaps(ctx context.Context, c *kube.TypedClient, sourceNamespace, shadowNamespace string, pod *corev1.Pod) (ConfigMapPreparation, error) {
 	prepared := ConfigMapPreparation{}
 	refs, unsupported := shadowConfigMapReferences(pod)
 	prepared.Limitations = appendUnique(prepared.Limitations, unsupported...)
-	if len(prepared.Limitations) > 0 {
-		return prepared, nil
-	}
-	if len(refs) == 0 {
+	if len(prepared.Limitations) > 0 || len(refs) == 0 {
 		return prepared, nil
 	}
 	if c == nil || c.Clientset == nil || sourceNamespace == "" || shadowNamespace == "" {
@@ -241,7 +240,7 @@ func prepareShadowConfigMaps(ctx context.Context, c *kube.TypedClient, sourceNam
 		err    error
 	}
 	sources := map[string]sourceResult{}
-	data := map[string]map[string]string{}
+	copied := map[string]*corev1.ConfigMap{}
 	keyIDs := map[string]bool{}
 	totalBytes := 0
 	prepared.Evidence = make([]ConfigMapReferenceEvidence, 0, len(refs))
@@ -258,35 +257,74 @@ func prepareShadowConfigMaps(ctx context.Context, c *kube.TypedClient, sourceNam
 			}
 			sources[ref.name] = source
 		}
-		item := ConfigMapReferenceEvidence{Container: ref.container, EnvironmentVariable: ref.environmentVariable, Name: ref.name, Key: ref.key, SourceStatus: "not-found", SandboxStatus: "unresolved"}
+		item := ConfigMapReferenceEvidence{Container: ref.container, EnvironmentVariable: ref.environmentVariable, ReferenceType: ref.referenceType, Name: ref.name, Key: ref.key, SourceStatus: "not-found", SandboxStatus: "unresolved", Optional: ref.optional}
 		if source.err != nil {
 			item.SourceStatus = "unknown"
 			prepared.Evidence = append(prepared.Evidence, item)
 			prepared.Limitations = appendUnique(prepared.Limitations, fmt.Sprintf("source ConfigMap %s could not be inspected", ref.name))
 			continue
 		}
-		if source.object != nil {
-			if value, ok := source.object.Data[ref.key]; ok {
-				item.SourceStatus = "key-present"
-				id := ref.name + "\x00" + ref.key
-				if !keyIDs[id] {
-					keyIDs[id] = true
-					totalBytes += len(value)
-					if data[ref.name] == nil {
-						data[ref.name] = map[string]string{}
-					}
-					data[ref.name][ref.key] = value
-				}
-			} else {
+		if source.object == nil {
+			if !ref.optional {
+				prepared.Limitations = appendUnique(prepared.Limitations, fmt.Sprintf("required ConfigMap %s is not present in the source namespace", ref.name))
+			}
+			if ref.optional {
+				item.SandboxStatus = "optional-absent"
+			}
+			prepared.Evidence = append(prepared.Evidence, item)
+			continue
+		}
+		item.SourceStatus = "object-present"
+		if ref.key != "*" {
+			_, textOK := source.object.Data[ref.key]
+			_, binaryOK := source.object.BinaryData[ref.key]
+			if !textOK && !binaryOK {
 				item.SourceStatus = "key-missing"
+				if !ref.optional {
+					prepared.Limitations = appendUnique(prepared.Limitations, fmt.Sprintf("required key %s is missing from ConfigMap %s", ref.key, ref.name))
+				}
+				if ref.optional {
+					item.SandboxStatus = "optional-key-absent"
+				}
+				prepared.Evidence = append(prepared.Evidence, item)
+				continue
+			}
+			item.SourceStatus = "key-present"
+		}
+		if copied[ref.name] == nil {
+			copied[ref.name] = &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: ref.name, Namespace: shadowNamespace, Labels: map[string]string{labelSandbox: "true"}}, Data: map[string]string{}, BinaryData: map[string][]byte{}}
+		}
+		cm := copied[ref.name]
+		addKey := func(key string) {
+			id := ref.name + "\x00" + key
+			if keyIDs[id] {
+				return
+			}
+			keyIDs[id] = true
+			if value, ok := source.object.Data[key]; ok {
+				cm.Data[key] = value
+				totalBytes += len(value)
+			}
+			if value, ok := source.object.BinaryData[key]; ok {
+				cm.BinaryData[key] = append([]byte(nil), value...)
+				totalBytes += len(value)
 			}
 		}
-		prepared.Evidence = append(prepared.Evidence, item)
-		if item.SourceStatus == "not-found" {
-			prepared.Limitations = appendUnique(prepared.Limitations, fmt.Sprintf("required ConfigMap %s is not present in the source namespace", ref.name))
-		} else if item.SourceStatus == "key-missing" {
-			prepared.Limitations = appendUnique(prepared.Limitations, fmt.Sprintf("required key %s is missing from ConfigMap %s", ref.key, ref.name))
+		if ref.key == "*" {
+			keys := map[string]bool{}
+			for key := range source.object.Data {
+				keys[key] = true
+			}
+			for key := range source.object.BinaryData {
+				keys[key] = true
+			}
+			for key := range keys {
+				addKey(key)
+			}
+		} else {
+			addKey(ref.key)
 		}
+		prepared.Evidence = append(prepared.Evidence, item)
 	}
 	if len(keyIDs) > shadowConfigMapKeyLimit {
 		prepared.Limitations = appendUnique(prepared.Limitations, fmt.Sprintf("shadow ConfigMap key-copy limit exceeded (%d keys maximum)", shadowConfigMapKeyLimit))
@@ -297,15 +335,12 @@ func prepareShadowConfigMaps(ctx context.Context, c *kube.TypedClient, sourceNam
 	if len(prepared.Limitations) > 0 {
 		return prepared, nil
 	}
-	for name, values := range data {
-		created, err := c.Clientset.CoreV1().ConfigMaps(shadowNamespace).Create(ctx, &corev1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: shadowNamespace, Labels: map[string]string{labelSandbox: "true"}},
-			Data:       values,
-		}, metav1.CreateOptions{})
+	for name, cm := range copied {
+		created, err := c.Clientset.CoreV1().ConfigMaps(shadowNamespace).Create(ctx, cm, metav1.CreateOptions{})
 		if err != nil {
 			return prepared, fmt.Errorf("create isolated ConfigMap %s: %w", name, err)
 		}
-		if created == nil || !reflect.DeepEqual(created.Data, values) || len(created.BinaryData) != 0 {
+		if created == nil || !reflect.DeepEqual(created.Data, cm.Data) || !reflect.DeepEqual(created.BinaryData, cm.BinaryData) {
 			for i := range prepared.Evidence {
 				if prepared.Evidence[i].Name == name {
 					prepared.Evidence[i].SandboxStatus = "mismatch"
@@ -315,9 +350,11 @@ func prepareShadowConfigMaps(ctx context.Context, c *kube.TypedClient, sourceNam
 			return prepared, nil
 		}
 	}
-	prepared.Copied = len(data) > 0
+	prepared.Copied = len(copied) > 0
 	for i := range prepared.Evidence {
-		prepared.Evidence[i].SandboxStatus = "key-present"
+		if prepared.Evidence[i].SandboxStatus == "unresolved" {
+			prepared.Evidence[i].SandboxStatus = "key-present"
+		}
 	}
 	return prepared, nil
 }
@@ -328,42 +365,67 @@ func shadowConfigMapReferences(pod *corev1.Pod) ([]shadowConfigMapReference, []s
 	}
 	var refs []shadowConfigMapReference
 	var limitations []string
+	add := func(container, env, kind, name, key string, optional bool) {
+		if strings.TrimSpace(name) == "" {
+			limitations = appendUnique(limitations, "ConfigMap references must specify a name")
+			return
+		}
+		refs = append(refs, shadowConfigMapReference{container: container, environmentVariable: env, referenceType: kind, name: name, key: key, optional: optional})
+	}
 	containers := append(append([]corev1.Container{}, pod.Spec.InitContainers...), pod.Spec.Containers...)
 	for _, container := range containers {
 		for _, envFrom := range container.EnvFrom {
 			if envFrom.ConfigMapRef != nil {
-				limitations = appendUnique(limitations, "ConfigMap envFrom references are not supported in the isolated namespace")
+				ref := envFrom.ConfigMapRef
+				add(container.Name, "", "envFrom", ref.Name, "*", ref.Optional != nil && *ref.Optional)
 			}
 		}
 		for _, env := range container.Env {
-			if env.ValueFrom == nil || env.ValueFrom.ConfigMapKeyRef == nil {
-				continue
+			if env.ValueFrom != nil && env.ValueFrom.ConfigMapKeyRef != nil {
+				ref := env.ValueFrom.ConfigMapKeyRef
+				add(container.Name, env.Name, "env", ref.Name, ref.Key, ref.Optional != nil && *ref.Optional)
 			}
-			ref := env.ValueFrom.ConfigMapKeyRef
-			if ref.Optional != nil && *ref.Optional {
-				limitations = appendUnique(limitations, fmt.Sprintf("optional ConfigMap reference %s key %s is not supported in the isolated namespace", ref.Name, ref.Key))
-				continue
-			}
-			if strings.TrimSpace(ref.Name) == "" || strings.TrimSpace(ref.Key) == "" || strings.TrimSpace(env.Name) == "" {
-				limitations = appendUnique(limitations, "ConfigMap environment references must specify a name, key, and environment variable")
-				continue
-			}
-			refs = append(refs, shadowConfigMapReference{container: container.Name, environmentVariable: env.Name, name: ref.Name, key: ref.Key})
+		}
+	}
+	addVolume := func(volumeName, kind, name string, items []corev1.KeyToPath, optional *bool) {
+		isOptional := optional != nil && *optional
+		if len(items) == 0 {
+			add(volumeName, "", kind, name, "*", isOptional)
+			return
+		}
+		for _, item := range items {
+			add(volumeName, "", kind, name, item.Key, isOptional)
 		}
 	}
 	for _, volume := range pod.Spec.Volumes {
-		if volume.ConfigMap != nil {
-			limitations = appendUnique(limitations, "ConfigMap volumes are not supported in the isolated namespace")
+		if src := volume.ConfigMap; src != nil {
+			addVolume(volume.Name, "volume", src.Name, src.Items, src.Optional)
 		}
 		if volume.Projected != nil {
-			for _, projected := range volume.Projected.Sources {
-				if projected.ConfigMap != nil {
-					limitations = appendUnique(limitations, "projected ConfigMap volumes are not supported in the isolated namespace")
+			for _, projection := range volume.Projected.Sources {
+				if src := projection.ConfigMap; src != nil {
+					addVolume(volume.Name, "projected-volume", src.Name, src.Items, src.Optional)
 				}
 			}
 		}
 	}
 	return refs, limitations
+}
+
+func capabilityBlockers(limitations []string) []CapabilityBlocker {
+	blockers := make([]CapabilityBlocker, 0, len(limitations))
+	for _, limitation := range limitations {
+		code, action := "shadow-capability-limited", "Review the limitation and provide the missing source evidence or enable the required cluster capability."
+		lower := strings.ToLower(limitation)
+		switch {
+		case strings.Contains(lower, "key-copy limit"), strings.Contains(lower, "exceeds"):
+			code, action = "configmap-copy-bound-exceeded", "Reduce the ConfigMap data required by the candidate or use same-namespace verification when appropriate."
+		case strings.Contains(lower, "configmap"):
+			code, action = "configmap-dependency-unavailable", "Check the named ConfigMap and key in the workload namespace, then retry shadow verification."
+		}
+		blockers = append(blockers, CapabilityBlocker{Code: code, Summary: limitation, NextAction: action})
+	}
+	return blockers
 }
 
 func probeEvidence(pod *corev1.Pod) []ProbeEvidence {

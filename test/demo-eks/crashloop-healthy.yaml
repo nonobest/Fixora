@@ -1,0 +1,14 @@
+# Explicit healthy startup baseline for this demo. Fixora restores only command/args.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: crashloop-demo
+  namespace: fixora-demo
+spec:
+  template:
+    spec:
+      containers:
+      - name: broken-app
+        image: public.ecr.aws/docker/library/busybox:1.36
+        command: ["sh", "-c", "mkdir -p /tmp/fixora-www; printf 'Fixora demo is healthy\\n' > /tmp/fixora-www/index.html; exec httpd -f -p 8080 -h /tmp/fixora-www"]
+        args: []

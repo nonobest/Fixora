@@ -9,6 +9,20 @@ import (
 	"testing"
 )
 
+// Secret reference analysis resolves the default ServiceAccount for every pod.
+type secretFixtureReader struct{ fakeReader }
+
+func (r secretFixtureReader) GetResource(ctx context.Context, ns, resource string) (map[string]any, error) {
+	if resource == "serviceaccount/default" {
+		return map[string]any{"metadata": map[string]any{"namespace": ns, "name": "default"}}, nil
+	}
+	return r.fakeReader.GetResource(ctx, ns, resource)
+}
+
+func secretScanContextWithItems(items map[string][]map[string]any) *ScanContext {
+	return NewScanContext(context.Background(), secretFixtureReader{fakeReader{items: items}}, Options{Namespace: "prod"})
+}
+
 // TestSecretAnalyzerOffZeroReads asserts that when CheckSecretKeys is false,
 // analyzeSecrets returns immediately and reads ZERO Secret data.
 func TestSecretAnalyzerOffZeroReads(t *testing.T) {
@@ -71,7 +85,7 @@ func TestSecretAnalyzerReturnsPodListError(t *testing.T) {
 		itemErrs: map[string]error{"pods": fmt.Errorf("pods forbidden")},
 	}, Options{Namespace: "prod"})
 	a := New(fakeReader{}, Options{Namespace: "prod", CheckSecretKeys: true})
-	if _, err := a.analyzeSecrets(ctx); err == nil || !strings.Contains(err.Error(), "pods forbidden") {
+	if _, err := a.analyzeSecrets(ctx); err == nil || !strings.Contains(err.Error(), "pods") || !strings.Contains(err.Error(), "coverage is incomplete") {
 		t.Fatalf("expected pod list error to be returned, got %v", err)
 	}
 }
@@ -81,7 +95,7 @@ func TestSecretAnalyzerReturnsPodListError(t *testing.T) {
 func TestSecretAnalyzerMissingKey(t *testing.T) {
 	rawSecretValue := "localhost"
 	encodedSecretValue := base64.StdEncoding.EncodeToString([]byte(rawSecretValue))
-	ctx := scanContextWithItems(map[string][]map[string]any{
+	ctx := secretScanContextWithItems(map[string][]map[string]any{
 		"secrets": {
 			{
 				"metadata": map[string]any{"namespace": "prod", "name": "db-creds"},
@@ -135,7 +149,7 @@ func TestSecretAnalyzerMissingKey(t *testing.T) {
 // raw value string is absent from every finding field.
 func TestSecretAnalyzerInvalidBase64ValueNeverInFindings(t *testing.T) {
 	badValue := "!!notb64!!"
-	ctx := scanContextWithItems(map[string][]map[string]any{
+	ctx := secretScanContextWithItems(map[string][]map[string]any{
 		"secrets": {
 			{
 				"metadata": map[string]any{"namespace": "prod", "name": "broken"},
@@ -165,7 +179,7 @@ func TestSecretAnalyzerInvalidBase64ValueNeverInFindings(t *testing.T) {
 // a pod's imagePullSecrets references a missing secret, and that the status
 // does NOT contain "ImagePull" (which would make it apply-eligible).
 func TestSecretAnalyzerMissingPullSecret(t *testing.T) {
-	ctx := scanContextWithItems(map[string][]map[string]any{
+	ctx := secretScanContextWithItems(map[string][]map[string]any{
 		"secrets": {},
 		"pods": {
 			{
@@ -187,7 +201,7 @@ func TestSecretAnalyzerMissingPullSecret(t *testing.T) {
 // TestSecretAnalyzerWrongPullSecretType asserts MissingPullSecret when the
 // imagePullSecret exists but has the wrong type.
 func TestSecretAnalyzerWrongPullSecretType(t *testing.T) {
-	ctx := scanContextWithItems(map[string][]map[string]any{
+	ctx := secretScanContextWithItems(map[string][]map[string]any{
 		"secrets": {
 			{
 				"metadata": map[string]any{"namespace": "prod", "name": "registry-creds"},
@@ -215,14 +229,14 @@ func TestSecretAnalyzerWrongPullSecretType(t *testing.T) {
 // TestSecretAnalyzerValidPullSecretNoFinding asserts no finding when
 // imagePullSecret has the correct type.
 func TestSecretAnalyzerValidPullSecretNoFinding(t *testing.T) {
-	for _, secretType := range []string{"kubernetes.io/dockerconfigjson", "kubernetes.io/dockercfg"} {
+	for secretType, key := range map[string]string{"kubernetes.io/dockerconfigjson": ".dockerconfigjson", "kubernetes.io/dockercfg": ".dockercfg"} {
 		t.Run(secretType, func(t *testing.T) {
-			ctx := scanContextWithItems(map[string][]map[string]any{
+			ctx := secretScanContextWithItems(map[string][]map[string]any{
 				"secrets": {
 					{
 						"metadata": map[string]any{"namespace": "prod", "name": "registry-creds"},
 						"type":     secretType,
-						"data":     map[string]any{".dockerconfigjson": base64.StdEncoding.EncodeToString([]byte(`{"auths":{}}`))},
+						"data":     map[string]any{key: base64.StdEncoding.EncodeToString([]byte(`{"auths":{}}`))},
 					},
 				},
 				"pods": {
@@ -249,7 +263,7 @@ func TestSecretAnalyzerValidPullSecretNoFinding(t *testing.T) {
 // TestSecretAnalyzerMissingSecretKeyRef asserts SecretMissingKey is raised when a
 // pod's secretKeyRef names a Secret that does not exist at all (previously silent).
 func TestSecretAnalyzerMissingSecretKeyRef(t *testing.T) {
-	ctx := scanContextWithItems(map[string][]map[string]any{
+	ctx := secretScanContextWithItems(map[string][]map[string]any{
 		"secrets": {}, // no secrets exist
 		"pods": {
 			{
@@ -293,7 +307,7 @@ func TestSecretAnalyzerMissingSecretKeyRef(t *testing.T) {
 // TestSecretAnalyzerEnvFromMissingSecret asserts SecretMissingKey is raised when
 // a pod's envFrom[].secretRef names a Secret that does not exist.
 func TestSecretAnalyzerEnvFromMissingSecret(t *testing.T) {
-	ctx := scanContextWithItems(map[string][]map[string]any{
+	ctx := secretScanContextWithItems(map[string][]map[string]any{
 		"secrets": {}, // no secrets exist
 		"pods": {
 			{
@@ -328,7 +342,7 @@ func TestSecretAnalyzerEnvFromMissingSecret(t *testing.T) {
 // TestSecretAnalyzerVolumeMissingSecret asserts SecretMissingKey is raised when
 // a pod's volumes[].secret.secretName names a Secret that does not exist.
 func TestSecretAnalyzerVolumeMissingSecret(t *testing.T) {
-	ctx := scanContextWithItems(map[string][]map[string]any{
+	ctx := secretScanContextWithItems(map[string][]map[string]any{
 		"secrets": {}, // no secrets exist
 		"pods": {
 			{
@@ -362,7 +376,7 @@ func TestSecretAnalyzerVolumeMissingSecret(t *testing.T) {
 // TestSecretAnalyzerOptionalReferencesNoFinding asserts optional Secret refs are
 // intentionally allowed by Kubernetes and should not raise missing-key findings.
 func TestSecretAnalyzerOptionalReferencesNoFinding(t *testing.T) {
-	ctx := scanContextWithItems(map[string][]map[string]any{
+	ctx := secretScanContextWithItems(map[string][]map[string]any{
 		"secrets": {},
 		"pods": {
 			{

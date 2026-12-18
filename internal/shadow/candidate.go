@@ -3,7 +3,9 @@ package shadow
 import (
 	"fmt"
 	"github.com/fixora/kubectl-fixora/internal/kube"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -58,7 +60,7 @@ func ValidateCandidatePatch(patch, strategy, resource, namespace string) error {
 			reasons = append(reasons, validateCandidateResources(spec)...)
 		case "env":
 			allowed["env"] = true
-			reasons = append(reasons, validateCandidateEnv(spec)...)
+			reasons = append(reasons, validateCandidateEnv(spec, namespace)...)
 		case "restore-command":
 			allowed["command"] = true
 			allowed["args"] = true
@@ -71,6 +73,17 @@ func ValidateCandidatePatch(patch, strategy, resource, namespace string) error {
 			allowed["livenessProbe"] = true
 			allowed["startupProbe"] = true
 			reasons = append(reasons, validateProbeHandlers(spec)...)
+		case "dynamic":
+			allowed = dynamicContainerFields()
+			reasons = append(reasons, validateDynamicContainerFields(spec)...)
+			reasons = append(reasons, validateImageRegistries(map[string]any{}, spec, activePatchPolicy())...)
+			reasons = append(reasons, validateResourceCeiling(spec, activePatchPolicy())...)
+			reasons = append(reasons, validateCandidateResources(spec)...)
+			reasons = append(reasons, validateCandidateEnv(spec, namespace)...)
+			reasons = append(reasons, validateProbeHandlers(spec)...)
+			if HasFilesystemCandidateFields(spec) {
+				reasons = append(reasons, validateDynamicFilesystemSpec(spec)...)
+			}
 		}
 		reasons = append(reasons, validateContainerKeys(spec, spec, allowed, strategy)...)
 	}
@@ -104,12 +117,38 @@ func validateCandidateShape(obj map[string]any, kind string) []string {
 	return reasons
 }
 
-func validateCandidateEnv(spec map[string]any) []string {
+func validateCandidateEnv(spec map[string]any, namespace string) []string {
 	var reasons []string
+	literalCount := 0
 	for _, section := range []string{"containers", "initContainers"} {
 		for _, container := range sliceMaps(spec[section]) {
 			name := stringValue(container["name"])
+			seen := map[string]bool{}
 			for _, env := range sliceMaps(container["env"]) {
+				key := stringValue(env["name"])
+				if key == "" || seen[key] {
+					reasons = append(reasons, "environment entries must have unique names")
+				}
+				seen[key] = true
+				// Only the reviewed database pair may use literal values.
+				// Other environment repairs must reference a ConfigMap.
+				if value, ok := env["value"].(string); ok && env["valueFrom"] == nil && (len(env) == 2 || len(env) == 3) {
+					valid := key == "DB_HOST" && validConnectionHost(value, namespace)
+					if key == "DB_PORT" {
+						n, err := strconv.Atoi(value)
+						valid = err == nil && n > 0 && n <= 65535 && strconv.Itoa(n) == value
+					}
+					for field := range env {
+						if field != "name" && field != "value" && field != "valueFrom" {
+							valid = false
+						}
+					}
+					if !valid || section != "containers" {
+						reasons = append(reasons, "literal environment values are restricted to an in-namespace DB_HOST and numeric DB_PORT")
+					}
+					literalCount++
+					continue
+				}
 				// null removes an obsolete literal when switching to valueFrom.
 				if literal, exists := env["value"]; exists && literal == nil {
 					copy := map[string]any{}
@@ -136,7 +175,23 @@ func validateCandidateEnv(spec map[string]any) []string {
 			}
 		}
 	}
+	if literalCount != 0 {
+		containers := sliceMaps(spec["containers"])
+		if literalCount != 2 || len(containers) != 1 || len(sliceMaps(containers[0]["env"])) != 2 {
+			reasons = append(reasons, "literal database repair must contain only DB_HOST and DB_PORT on one container")
+		}
+	}
 	return reasons
+}
+
+func validConnectionHost(host, namespace string) bool {
+	parts := strings.Split(host, ".")
+	if len(parts) == 0 || len(validation.IsDNS1123Label(parts[0])) != 0 {
+		return false
+	}
+	return len(parts) == 1 ||
+		(len(parts) == 3 && parts[1] == namespace && parts[2] == "svc") ||
+		(len(parts) == 5 && parts[1] == namespace && parts[2] == "svc" && parts[3] == "cluster" && parts[4] == "local")
 }
 
 func validateCandidateResources(spec map[string]any) []string {
@@ -199,6 +254,12 @@ func candidateHasStrategyField(spec map[string]any, strategy string) bool {
 			case "probe":
 				for _, key := range []string{"readinessProbe", "livenessProbe", "startupProbe"} {
 					if probe, ok := nestedMap(container, key); ok && len(probe) > 0 {
+						return true
+					}
+				}
+			case "dynamic":
+				for key := range dynamicContainerFields() {
+					if key != "name" && container[key] != nil {
 						return true
 					}
 				}

@@ -43,13 +43,13 @@
       </nav>
     </div></aside>
     <main id="main" class="docs-main"><div class="doc-meta"><a href="{{ '/' | relative_url }}">Documentation</a><span aria-hidden="true">/</span><span>{{ page.section | replace: '-', ' ' | capitalize }}</span></div>
-      {% if page.status == 'upcoming' %}<div class="notice upcoming"><strong>Upcoming</strong> · This page describes changes on <a href="https://github.com/baka126/fixora-cli/tree/codex/production-hardening">codex/production-hardening</a>, not v0.8.0.</div>{% endif %}
+      {% if page.status == 'upcoming' %}<div class="notice upcoming"><strong>Current main, unreleased</strong> · This feature is not included in the v0.8.1 release binary.</div>{% endif %}
       <article class="prose">{{ content }}</article>
       <div class="doc-end"><a href="{{ '/reference/' | relative_url }}">Browse reference →</a><a href="https://github.com/baka126/fixora-cli/issues/new">Suggest an edit ↗</a></div>
     </main>
   </div>
   {% endif %}
-  <footer class="site-footer"><div><span>Fixora CLI · Documentation for v0.8.0 with labeled upcoming features</span><span><a href="{{ '/safety/' | relative_url }}">Safety</a> · <a href="https://github.com/baka126/fixora-cli">Source</a></span></div></footer>
+  <footer class="site-footer"><div><span>Fixora CLI · v0.8.0 release baseline with current-main features labeled</span><span><a href="{{ '/safety/' | relative_url }}">Safety</a> · <a href="https://github.com/baka126/fixora-cli">Source</a></span></div></footer>
   <script defer src="{{ '/assets/js/search.js' | relative_url }}"></script>
 </body>
 </html>

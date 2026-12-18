@@ -2,13 +2,15 @@ package fix
 
 import (
 	"fmt"
-	"github.com/fixora/kubectl-fixora/internal/repairpolicy"
+	"strconv"
 	"strings"
 
 	"github.com/fixora/kubectl-fixora/internal/analyzer"
+	"github.com/fixora/kubectl-fixora/internal/repairpolicy"
 )
 
 type Plan struct {
+	ConnectionCheck  *ConnectionCheck        `json:"connectionCheck,omitempty"`
 	PolicyAuthority  *repairpolicy.Authority `json:"-"`
 	PolicyProof      *repairpolicy.Proof     `json:"-"`
 	PolicySelection  string                  `json:"policySelection,omitempty"`
@@ -39,6 +41,18 @@ type Plan struct {
 	Recovered        bool                    `json:"recovered,omitempty"`
 }
 
+// ConnectionCheck defines a bounded service-level check attached to a repair preview.
+type ConnectionCheck struct {
+	Protocol         string `json:"protocol"`
+	Path             string `json:"path,omitempty"`
+	ExpectedStatus   int    `json:"expectedStatus,omitempty"`
+	ServerName       string `json:"serverName,omitempty"`
+	Request          string `json:"request,omitempty"`
+	ExpectedResponse string `json:"expectedResponse,omitempty"`
+	Service          string `json:"service,omitempty"`
+	Query            string `json:"query,omitempty"`
+}
+
 type Patch struct {
 	Type        string `json:"type"`
 	Target      string `json:"target"`
@@ -47,17 +61,26 @@ type Patch struct {
 }
 
 type ConcreteOptions struct {
-	Container     string
-	Image         string
-	MemoryRequest string
-	MemoryLimit   string
-	CPURequest    string
-	EnvName       string
-	ConfigMap     string
-	ConfigKey     string
-	ProbePort     string
-	Strategy      string
-	ForceRisky    bool
+	ConnectionCheck       *ConnectionCheck
+	Container             string
+	CacheDirectory        string
+	CacheGroup            int64
+	ConfirmTransientCache bool
+	ConfirmCacheWritable  bool
+	Image                 string
+	MemoryRequest         string
+	MemoryLimit           string
+	CPURequest            string
+	EnvName               string
+	ConfigMap             string
+	ConfigKey             string
+	ConnectionHost        string
+	ConnectionPort        string
+	ProbePort             string
+	ProbePath             string
+	StartupBaselineYAML   string
+	Strategy              string
+	ForceRisky            bool
 }
 
 func BuildPlan(finding analyzer.Finding) Plan {
@@ -130,6 +153,14 @@ func BuildPlan(finding analyzer.Finding) Plan {
 				plan.Verification = append(plan.Verification, "kubectl get deviceclasses.resource.k8s.io "+evidence.Value)
 			}
 		}
+	case strings.Contains(finding.Status, "CrashLoopBackOff") && hasEvidence(finding, "Liveness probe port mismatch"):
+		plan.Strategy = "probe"
+		plan.PatchTemplate = probePatchTemplate(finding)
+		plan.Patches = append(plan.Patches, Patch{Type: "strategic-merge", Target: resource, Description: "Correct only the liveness probe port after shadow verification confirms the application responds on the proposed port.", Preview: plan.PatchTemplate})
+		plan.Confidence = 90
+		plan.Safe = true
+		plan.Guardrails = appendUnique(plan.Guardrails, "shadow-required")
+		plan.Warnings = append(plan.Warnings, "A containerPort declaration is not proof that the application listens there; shadow verification is required before delivery.")
 	case strings.Contains(finding.Status, "CrashLoopBackOff"):
 		plan.Strategy = "runtime"
 		plan.PatchTemplate = runtimePatchTemplate(finding)
@@ -194,9 +225,9 @@ func BuildPlan(finding analyzer.Finding) Plan {
 	case strings.Contains(finding.Status, "ProbeFailure"):
 		plan.Strategy = "probe"
 		plan.PatchTemplate = probePatchTemplate(finding)
-		plan.Patches = append(plan.Patches, Patch{Type: "strategic-merge", Target: resource, Description: "Point the readiness probe at the port the container actually listens on.", Preview: plan.PatchTemplate})
+		plan.Patches = append(plan.Patches, Patch{Type: "strategic-merge", Target: resource, Description: "Correct the failing readiness probe after verifying its path and port against the application.", Preview: plan.PatchTemplate})
 		plan.Confidence = 80
-		plan.Warnings = append(plan.Warnings, "Confirm the container serves the probe path on the proposed port before applying.")
+		plan.Warnings = append(plan.Warnings, "A probe failure alone does not establish whether the path or port is wrong; verify the proposed endpoint before delivery.")
 	default:
 		plan.PatchTemplate = genericPatchTemplate(finding)
 		plan.BlockedReasons = append(plan.BlockedReasons, "No deterministic patch strategy matched this status.")
@@ -224,9 +255,21 @@ func BuildPlan(finding analyzer.Finding) Plan {
 }
 
 func Concretize(plan Plan, opts ConcreteOptions) Plan {
+	if strings.EqualFold(plan.Strategy, "probe") && opts.ProbePath != "" && plan.Diagnosis != nil {
+		if !ValidProbePath(opts.ProbePath) {
+			return plan
+		}
+		plan.PatchTemplate = probePathPatchTemplate(*plan.Diagnosis)
+	}
 	if opts.Strategy != "" {
 		plan.Strategy = opts.Strategy
 		plan.Guardrails = append(plan.Guardrails, "strategy="+opts.Strategy)
+	}
+	if opts.ProbePort != "" && !ValidProbePort(opts.ProbePort) {
+		plan.CanApply, plan.ApplyEligible, plan.Safe = false, false, false
+		plan.Risk = "review-only"
+		plan.BlockedReasons = appendUnique(plan.BlockedReasons, "probePort must be a numeric TCP/UDP port from 1 to 65535")
+		return plan
 	}
 	patch := plan.PatchTemplate
 	replacements := map[string]string{
@@ -239,6 +282,7 @@ func Concretize(plan Plan, opts ConcreteOptions) Plan {
 		"TODO_CONFIGMAP":               opts.ConfigMap,
 		"TODO_KEY":                     opts.ConfigKey,
 		"TODO_PROBE_PORT":              opts.ProbePort,
+		"TODO_PROBE_PATH":              yamlString(opts.ProbePath),
 	}
 	for key, value := range replacements {
 		if value != "" {
@@ -246,6 +290,34 @@ func Concretize(plan Plan, opts ConcreteOptions) Plan {
 		}
 	}
 	plan.PatchTemplate = patch
+	for i := range plan.Patches {
+		plan.Patches[i].Preview = patch
+	}
+	if strings.EqualFold(plan.Strategy, "probe") && opts.ProbePath != "" {
+		// A path supplied to preview is a concrete proposal, not proof that the
+		// application implements it. Keep it review-only until that is verified.
+		plan.CanApply = false
+		plan.ApplyEligible = false
+		plan.Safe = false
+		plan.Risk = "review-only"
+		plan.BlockedReasons = appendUnique(plan.BlockedReasons, "Readiness path is a preview proposal; verify that the application serves it successfully before delivery.")
+		plan.Warnings = appendUnique(plan.Warnings, "This preview changes only the readiness HTTP path. No temporary resources or cluster changes were made.")
+		plan.Guardrails = appendUnique(plan.Guardrails, "shadow-required")
+		plan.Guardrails = appendUnique(plan.Guardrails, "reviewed-readiness-path")
+		for i := range plan.Patches {
+			plan.Patches[i].Description = "Change only the readiness probe HTTP path; verify the endpoint before delivery."
+		}
+		return plan
+	}
+	if strings.EqualFold(plan.Strategy, "probe") && opts.ProbePort != "" && plan.Diagnosis != nil && hasEvidence(*plan.Diagnosis, "Liveness probe port mismatch") {
+		plan.Guardrails = appendUnique(plan.Guardrails, "shadow-required")
+		plan.Warnings = appendUnique(plan.Warnings, "A liveness port mismatch was observed, but a declared container port does not prove the application is listening there; shadow verification is required before delivery.")
+	}
+	if strings.EqualFold(plan.Strategy, "probe") && opts.ProbePort != "" && plan.Diagnosis != nil && hasEvidence(*plan.Diagnosis, "Readiness probe port mismatch") {
+		plan.Guardrails = appendUnique(plan.Guardrails, "shadow-required")
+		plan.Guardrails = appendUnique(plan.Guardrails, "reviewed-readiness-port")
+		plan.Warnings = appendUnique(plan.Warnings, "The declared port is a candidate. Verify the readiness probe against the running application in shadow before delivery.")
+	}
 	if !strings.Contains(patch, "TODO_") && strings.TrimSpace(patch) != "" && !strings.HasPrefix(strings.TrimSpace(patch), "#") {
 		validationWarnings, validationBlocks := validateConcretePatch(plan)
 		plan.Warnings = append(plan.Warnings, validationWarnings...)
@@ -434,12 +506,71 @@ func envPatchTemplate(f analyzer.Finding) string {
 // probePatchTemplate patches only the probe's port. readinessProbe is a struct,
 // so a strategic merge keeps the existing path, scheme and timings.
 func probePatchTemplate(f analyzer.Finding) string {
+	probeName, handlerName := probePatchLocation(f)
+	return workloadPatchTemplate(f, fmt.Sprintf(`containers:
+- name: TODO_CONTAINER_NAME
+  %s:
+    %s:
+      port: TODO_PROBE_PORT
+`, probeName, handlerName))
+}
+
+func probePathPatchTemplate(f analyzer.Finding) string {
 	return workloadPatchTemplate(f, `containers:
 - name: TODO_CONTAINER_NAME
   readinessProbe:
     httpGet:
-      port: TODO_PROBE_PORT
+      path: TODO_PROBE_PATH
 `)
+}
+
+func probePatchLocation(f analyzer.Finding) (probeName, handlerName string) {
+	probeName, handlerName = "readinessProbe", "httpGet"
+	for _, evidence := range f.Evidence {
+		switch {
+		case evidence.Label == "Probe kind" && strings.EqualFold(evidence.Value, "liveness"):
+			probeName = "livenessProbe"
+		case evidence.Label == "Probe handler" && (evidence.Value == "httpGet" || evidence.Value == "tcpSocket"):
+			handlerName = evidence.Value
+		}
+	}
+	return probeName, handlerName
+}
+
+// ValidProbePort accepts only a plain numeric port to keep the generated patch
+// unambiguous and safe to interpolate into YAML.
+func ValidProbePort(port string) bool {
+	if strings.TrimSpace(port) != port || port == "" {
+		return false
+	}
+	for _, r := range port {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	n, err := strconv.Atoi(port)
+	return err == nil && n > 0 && n <= 65535 && strconv.Itoa(n) == port
+}
+
+func yamlString(s string) string {
+	if s == "" {
+		return ""
+	}
+	return strconv.Quote(s)
+}
+
+// ValidProbePath accepts an absolute HTTP URL path without control characters.
+// It is intentionally conservative because this value is inserted into YAML.
+func ValidProbePath(path string) bool {
+	if len(path) == 0 || len(path) > 2048 || path[0] != '/' {
+		return false
+	}
+	for _, r := range path {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 func serviceSelectorPatchTemplate(f analyzer.Finding) string {

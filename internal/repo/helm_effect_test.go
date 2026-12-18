@@ -11,9 +11,35 @@ import (
 	"gopkg.in/yaml.v3"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
+
+func TestHelmBaselineNormalizationIgnoresDefaultedPodFields(t *testing.T) {
+	rendered := map[string]any{"apiVersion": "apps/v1", "kind": "Deployment", "spec": map[string]any{
+		"template": map[string]any{"spec": map[string]any{"containers": []any{map[string]any{"name": "api", "image": "python:3.12-slim", "ports": []any{map[string]any{"containerPort": float64(8080), "name": "http"}}}}}},
+	}}
+	live := map[string]any{"apiVersion": "apps/v1", "kind": "Deployment", "spec": map[string]any{
+		"template": map[string]any{"spec": map[string]any{"securityContext": map[string]any{}, "containers": []any{map[string]any{"name": "api", "image": "python:3.12-slim", "ports": []any{map[string]any{"containerPort": float64(8080), "name": "http", "protocol": "TCP"}}}}}},
+	}}
+	if got, want := normalizedHelmPodSpec(live), normalizedHelmPodSpec(rendered); !reflect.DeepEqual(got, want) {
+		t.Fatalf("defaulted empty pod securityContext must not count as source drift\n got: %#v\nwant: %#v", got, want)
+	}
+}
+
+func TestHelmSourceSupportsEveryReviewedWorkloadRepairFamily(t *testing.T) {
+	for _, strategy := range []string{"image", "fix-architecture", "resources", "env", "probe", "filesystem", "restore-command", "dynamic", "service-routing"} {
+		if !helmSourceRepairStrategy(strategy) {
+			t.Errorf("reviewed repair family %q is not available through Helm source workflow", strategy)
+		}
+	}
+	for _, strategy := range []string{"security-strengthen", "arbitrary-yaml", ""} {
+		if helmSourceRepairStrategy(strategy) {
+			t.Errorf("unsupported repair family %q entered Helm source workflow", strategy)
+		}
+	}
+}
 
 type helmEffectFixture struct {
 	live                             map[string]any
@@ -134,6 +160,97 @@ func (d *helmEffectFixture) Render(_ context.Context, _ HelmRenderContext, _ *He
 }
 func (d *helmEffectFixture) Lint(context.Context, HelmRenderContext, *HelmInputs, []byte) error {
 	return nil
+}
+
+type dynamicHelmEffectFixture struct{ *helmEffectFixture }
+
+func (d *dynamicHelmEffectFixture) Renderer() HelmRenderer { return d }
+
+func (d *dynamicHelmEffectFixture) Render(_ context.Context, _ HelmRenderContext, _ *HelmInputs, edited []byte) ([]byte, error) {
+	out := `apiVersion: apps/v1
+kind: Deployment
+metadata: {name: worker, namespace: app}
+spec:
+  template:
+    spec:
+      containers:
+      - name: app
+        image: ghcr.io/acme/api:v1
+        resources:
+          requests: {memory: 32Mi}
+`
+	if len(edited) > 0 {
+		var values map[string]any
+		_ = yaml.Unmarshal(edited, &values)
+		if values["imageSetting"] == "ghcr.io/acme/api:v2" {
+			out = strings.Replace(out, "image: ghcr.io/acme/api:v1", "image: ghcr.io/acme/api:v2", 1)
+		}
+		if values["memorySetting"] == "64Mi" {
+			out = strings.Replace(out, "memory: 32Mi", "memory: 64Mi", 1)
+		}
+	}
+	return []byte(out), nil
+}
+
+func TestHelmEffectAcceptsCombinedDynamicWorkloadRepair(t *testing.T) {
+	ctx := helmSourceFixture(t)
+	ctx.ValuesFiles = []string{"common.yaml", "production.yaml"}
+	if err := os.WriteFile(filepath.Join(ctx.RepoPath, ctx.EditValuesPath), []byte("imageSetting: ghcr.io/acme/api:v1\nmemorySetting: 32Mi\n"), 0640); err != nil {
+		t.Fatal(err)
+	}
+	base := `apiVersion: apps/v1
+kind: Deployment
+metadata: {name: worker, namespace: app}
+spec:
+  template:
+    spec:
+      containers:
+      - name: app
+        image: ghcr.io/acme/api:v1
+        resources:
+          requests: {memory: 32Mi}
+`
+	patch := `apiVersion: apps/v1
+kind: Deployment
+metadata: {name: worker, namespace: app}
+spec:
+  template:
+    spec:
+      containers:
+      - name: app
+        image: ghcr.io/acme/api:v2
+        resources:
+          requests: {memory: 64Mi}
+`
+	var live map[string]any
+	if err := yaml.Unmarshal([]byte(base), &live); err != nil {
+		t.Fatal(err)
+	}
+	live["metadata"].(map[string]any)["uid"] = "owner"
+	req := HelmSourceRequest{Context: ctx, Finding: analyzer.Finding{ResourceKind: "Deployment", ResourceName: "worker", Namespace: "app", ResourceUID: "owner"}, Plan: fix.Plan{Resource: "Deployment/worker", Namespace: "app", Strategy: "dynamic", ApplyEligible: true, CanApply: true, TargetUID: "owner", PatchTemplate: patch}}
+	d := &dynamicHelmEffectFixture{helmEffectFixture: &helmEffectFixture{live: live}}
+	in, err := CaptureHelmInputs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv, err := stableHelmRender(context.Background(), d, in, nil, testHelmScope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rendered, err := inv.Target(ResourceKey{"apps/v1", "Deployment", "app", "worker"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(semanticHelm(normalizedHelmPodSpec(live), ""), semanticHelm(normalizedHelmPodSpec(rendered), "")) {
+		t.Fatalf("test baseline mismatch\nlive=%#v\nrendered=%#v", normalizedHelmPodSpec(live), normalizedHelmPodSpec(rendered))
+	}
+	plan, err := PrepareHelmSource(context.Background(), req, d)
+	if err != nil || plan.Status != "source-validated" || plan.Proof == nil {
+		t.Fatalf("combined dynamic Helm source candidate was rejected: plan=%+v err=%v", plan, err)
+	}
+	if got := strings.Join(plan.ChangedKeys, ","); got != "/imageSetting,/memorySetting" {
+		t.Fatalf("changed keys=%q", got)
+	}
 }
 func (d *helmEffectFixture) ServerValidate(_ context.Context, p string) (HelmValidation, error) {
 	if d.serverFail {

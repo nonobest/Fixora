@@ -1,0 +1,17 @@
+# Scenario setup: make the TCP-check client a long-running workload; keep its broken endpoint.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dependency-demo
+  namespace: fixora-demo
+  annotations:
+    fixora.io/connection-configmap: dependency-demo-connection
+spec:
+  template:
+    spec:
+      containers:
+      - name: db-client
+        command:
+        - sh
+        - -c
+        - 'while true; do echo connecting to $DB_HOST:$DB_PORT; nc -z -w 3 "$DB_HOST" "$DB_PORT" || { echo connection refused; exit 1; }; sleep 10; done'

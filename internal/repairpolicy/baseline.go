@@ -26,13 +26,22 @@ func ReadBaseline(path string) (*Authority, error) {
 	if len(data) > 1024*1024 {
 		return nil, errors.New("repair baseline exceeds 1MiB")
 	}
+	return ParseBaseline(data)
+}
+
+// ParseBaseline validates an operator-supplied workload manifest without
+// requiring callers such as MCP clients to share a filesystem path.
+func ParseBaseline(data []byte) (*Authority, error) {
+	if len(data) == 0 || len(data) > 1024*1024 {
+		return nil, errors.New("repair baseline must be between 1 byte and 1MiB")
+	}
 	decoder := yaml.NewDecoder(strings.NewReader(string(data)))
 	var obj map[string]any
-	if err = decoder.Decode(&obj); err != nil {
+	if err := decoder.Decode(&obj); err != nil {
 		return nil, fmt.Errorf("parse repair baseline: %w", err)
 	}
 	var extra any
-	if err = decoder.Decode(&extra); err != io.EOF {
+	if err := decoder.Decode(&extra); err != io.EOF {
 		return nil, errors.New("repair baseline must contain exactly one YAML document")
 	}
 	if secretReference(obj) {

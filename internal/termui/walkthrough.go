@@ -55,6 +55,15 @@ const (
 	DeliverPatch
 )
 
+type ShadowChoice int
+
+const (
+	ShadowCancel ShadowChoice = iota
+	ShadowRun
+	ShadowSkip
+	ShadowEdit
+)
+
 // PromptDelivery asks how to deliver a fix. When reviewOnly is set, direct
 // cluster apply is neither offered nor implied as "safe to ship" — only PR and
 // patch-file delivery are presented.
@@ -80,7 +89,7 @@ func PromptDelivery(in io.Reader, out io.Writer, reviewOnly bool) DeliveryChoice
 			return DeliverCancel
 		}
 	}
-	fmt.Fprintln(out, "\nThis fix is verified and safe to ship. How do you want to deliver it?")
+	fmt.Fprintln(out, "\nHow do you want to deliver this fix?")
 	fmt.Fprintln(out, "  1) Apply directly to the cluster")
 	fmt.Fprintln(out, "  2) Open a GitHub/GitLab PR")
 	fmt.Fprintln(out, "  3) Write patch file only  (default)")
@@ -117,6 +126,28 @@ func ConfirmShadowOrEdit(in io.Reader, out io.Writer) (bool, bool) {
 		return false, false
 	default:
 		return true, false
+	}
+}
+
+// PromptShadowChoice lets an operator opt out of the temporary verification
+// workload while preserving the generated patch for review. A skipped shadow
+// is always reported as unverified by the caller.
+func PromptShadowChoice(in io.Reader, out io.Writer) ShadowChoice {
+	if out == nil {
+		out = os.Stdout
+	}
+	fmt.Fprint(out, "\nRun isolated shadow verification? It creates temporary test pods and uses Fixora's probe to check NetworkPolicy isolation. [Y/n]  ([e] edit patch): ")
+	resp, ok := readLine(in)
+	if !ok {
+		return ShadowCancel
+	}
+	switch resp {
+	case "e":
+		return ShadowEdit
+	case "n", "no":
+		return ShadowSkip
+	default:
+		return ShadowRun
 	}
 }
 

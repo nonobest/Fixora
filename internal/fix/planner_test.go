@@ -202,6 +202,40 @@ func TestProbePlanBecomesApplyEligibleWhenConcretized(t *testing.T) {
 	}
 }
 
+func TestProvenLivenessPortMismatchBuildsShadowGatedPatch(t *testing.T) {
+	finding := analyzer.Finding{
+		ResourceKind: "Deployment", ResourceName: "runtime-liveness", Namespace: "fixora-ai-tests",
+		Status: "CrashLoopBackOff",
+		Evidence: []analyzer.Evidence{
+			{Label: "Container image http-app", Value: "python:3.12-slim"},
+			{Label: "Failing container", Value: "http-app"},
+			{Label: "Probe kind", Value: "liveness"},
+			{Label: "Probe handler", Value: "httpGet"},
+			{Label: "Container ports", Value: "9090"},
+			{Label: "Liveness probe port", Value: "9091"},
+			{Label: "Liveness probe port mismatch", Value: "observed liveness probe port 9091 differs from the only declared container port 9090"},
+		},
+	}
+	plan := BuildPlan(finding)
+	if plan.Strategy != "probe" || !strings.Contains(plan.PatchTemplate, "livenessProbe:") || strings.Contains(plan.PatchTemplate, "readinessProbe:") {
+		t.Fatalf("expected a liveness-only patch template, got strategy=%q patch:\n%s", plan.Strategy, plan.PatchTemplate)
+	}
+	concrete := Concretize(plan, ConcreteOptions{Container: "http-app", ProbePort: "9090"})
+	if !concrete.ApplyEligible || !strings.Contains(strings.Join(concrete.Guardrails, ","), "shadow-required") || strings.Contains(concrete.PatchTemplate, "TODO_") {
+		t.Fatalf("concrete liveness repair must require shadow proof before delivery: %#v", concrete)
+	}
+	if !strings.Contains(concrete.PatchTemplate, "port: 9090") {
+		t.Fatalf("expected proposed port 9090: %s", concrete.PatchTemplate)
+	}
+}
+
+func TestCrashLoopWithoutLivenessPortEvidenceRemainsReviewOnly(t *testing.T) {
+	plan := BuildPlan(analyzer.Finding{ResourceKind: "Deployment", ResourceName: "runtime-liveness", Namespace: "ns", Status: "CrashLoopBackOff"})
+	if plan.Strategy != "runtime" || plan.ApplyEligible || !strings.Contains(plan.PatchTemplate, "TODO_CONTAINER_NAME") {
+		t.Fatalf("generic CrashLoopBackOff must remain review-only: %#v", plan)
+	}
+}
+
 func TestMissingDeviceClassGetsReviewPlan(t *testing.T) {
 	plan := BuildPlan(analyzer.Finding{Namespace: "prod", ResourceKind: "ResourceClaim", ResourceName: "gpu", Status: "DeviceClassNotFound", Evidence: []analyzer.Evidence{{Label: "DeviceClass", Value: "nvidia.com"}}})
 	if plan.Strategy != "deviceclass" || plan.CanApply || plan.ApplyEligible || !strings.Contains(strings.Join(plan.Verification, "\n"), "deviceclasses.resource.k8s.io nvidia.com") {

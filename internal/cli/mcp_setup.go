@@ -2,20 +2,25 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 )
 
 type mcpSetupOptions struct {
-	scope     string
-	context   string
-	namespace string
-	apply     bool
+	scope      string
+	context    string
+	namespace  string
+	awsProfile string
+	kubeconfig string
+	apply      bool
 }
 
 // runMCPSetup prints or applies a host-native Fixora MCP registration.
@@ -25,8 +30,8 @@ func runMCPSetup(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	host := strings.ToLower(strings.TrimSpace(args[0]))
-	if host != "claude-code" && host != "gemini-cli" {
-		fmt.Fprintf(stderr, "error: unsupported MCP host %q (choose claude-code or gemini-cli)\n", args[0])
+	if host != "claude-code" && host != "antigravity" && host != "codex" {
+		fmt.Fprintf(stderr, "error: unsupported MCP host %q (choose claude-code, antigravity, or codex)\n", args[0])
 		return 2
 	}
 	for _, arg := range args[1:] {
@@ -50,11 +55,61 @@ func runMCPSetup(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "error: resolve Fixora executable path: %v\n", err)
 		return 1
 	}
-	cliName := "claude"
-	if host == "gemini-cli" {
-		cliName = "gemini"
+	if host == "antigravity" {
+		path, err := antigravityMCPConfigPath(opts.scope)
+		if err != nil {
+			fmt.Fprintf(stderr, "error: locate Antigravity MCP config: %v\n", err)
+			return 1
+		}
+		entry := antigravityMCPEntry(opts, fixoraPath)
+		if !opts.apply {
+			encoded, err := json.MarshalIndent(map[string]any{"fixora": entry}, "", "  ")
+			if err != nil {
+				fmt.Fprintf(stderr, "error: encode Antigravity MCP config: %v\n", err)
+				return 1
+			}
+			fmt.Fprintf(stdout, "Add Fixora to Antigravity (%s scope) in %s. Merge this entry under mcpServers:\n\n%s\n\nRun `agy mcp list` or open `/mcp` in Antigravity CLI to verify the connection.\n", opts.scope, path, encoded)
+			fmt.Fprintln(stdout, "Repeat with --apply to merge the entry into the config file.")
+			return 0
+		}
+		if err := writeAntigravityMCPConfig(path, entry); err != nil {
+			fmt.Fprintf(stderr, "error: update Antigravity MCP config %s: %v\n", path, err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "Fixora MCP server added to Antigravity (%s scope) in %s.\n", opts.scope, path)
+		return 0
 	}
-	cliArgs := mcpHostArgs(host, opts, fixoraPath)
+	if host == "codex" {
+		path, err := codexMCPConfigPath(opts.scope)
+		if err != nil {
+			fmt.Fprintf(stderr, "error: locate Codex MCP config: %v\n", err)
+			return 1
+		}
+		serveArgs := mcpServeArgs(opts)
+		encoded, err := codexMCPEntryTOML(fixoraPath, serveArgs, mcpSetupEnvironment(opts))
+		if err != nil {
+			fmt.Fprintf(stderr, "error: encode Codex MCP config: %v\n", err)
+			return 1
+		}
+		if !opts.apply {
+			fmt.Fprintf(stdout, "Add Fixora to Codex %s config %s:\n\n%s\n", opts.scope, path, encoded)
+			fmt.Fprintln(stdout, "Repeat with --apply to add this entry.")
+			if opts.scope == "user" {
+				fmt.Fprintln(stdout, "Codex and the ChatGPT desktop app share the user MCP configuration.")
+			} else {
+				fmt.Fprintln(stdout, "Codex loads project MCP configuration only for trusted projects.")
+			}
+			return 0
+		}
+		if err := appendCodexMCPConfig(path, encoded); err != nil {
+			fmt.Fprintf(stderr, "error: update Codex MCP config %s: %v\n", path, err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "Fixora MCP server added to Codex %s config %s.\n", opts.scope, path)
+		return 0
+	}
+	cliName := "claude"
+	cliArgs := mcpHostArgs(opts, fixoraPath)
 	if !opts.apply {
 		fmt.Fprintf(stdout, "Add Fixora to %s (%s scope):\n\n  %s\n\nThis uses %s's own sign-in. Fixora does not receive or store its subscription credentials.\n", displayHost(host), opts.scope, shellCommand(cliName, cliArgs), displayHost(host))
 		fmt.Fprintln(stdout, "Run this command to update the host configuration, or repeat with --apply.")
@@ -107,6 +162,18 @@ func parseMCPSetupOptions(args []string) (mcpSetupOptions, error) {
 				return opts, err
 			}
 			opts.namespace, i = value, next
+		case "--aws-profile":
+			value, next, err := mcpOptionValue(args, i, arg)
+			if err != nil {
+				return opts, err
+			}
+			opts.awsProfile, i = value, next
+		case "--kubeconfig":
+			value, next, err := mcpOptionValue(args, i, arg)
+			if err != nil {
+				return opts, err
+			}
+			opts.kubeconfig, i = value, next
 		case "--help", "-h":
 			return opts, errors.New("help must be requested before selecting a host")
 		default:
@@ -126,21 +193,239 @@ func mcpOptionValue(args []string, index int, name string) (string, int, error) 
 	return args[index+1], index + 1, nil
 }
 
-func mcpHostArgs(host string, opts mcpSetupOptions, fixoraPath string) []string {
+func mcpHostArgs(opts mcpSetupOptions, fixoraPath string) []string {
+	args := []string{"mcp", "add", "--transport", "stdio", "--scope", opts.scope}
+	for _, name := range sortedEnvironmentNames(mcpSetupEnvironment(opts)) {
+		args = append(args, "--env", name+"="+mcpSetupEnvironment(opts)[name])
+	}
+	args = append(args, "fixora", "--", fixoraPath)
+	return append(args, mcpServeArgs(opts)...)
+}
+
+func mcpServeArgs(opts mcpSetupOptions) []string {
 	serveArgs := []string{"serve", "--mcp"}
 	if opts.context != "" {
 		serveArgs = append(serveArgs, "--context", opts.context)
 	}
 	if opts.namespace != "" {
 		serveArgs = append(serveArgs, "--namespace", opts.namespace)
+	} else {
+		serveArgs = append(serveArgs, "-A")
 	}
-	if host == "claude-code" {
-		return append([]string{"mcp", "add", "--transport", "stdio", "--scope", opts.scope, "fixora", "--", fixoraPath}, serveArgs...)
+	return serveArgs
+}
+
+func codexMCPHostArgs(fixoraPath string, serveArgs []string) []string {
+	args := []string{"mcp", "add", "fixora", "--", fixoraPath}
+	return append(args, serveArgs...)
+}
+
+func codexMCPConfigPath(scope string) (string, error) {
+	if scope == "project" {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(cwd, ".codex", "config.toml"), nil
 	}
-	args := []string{"mcp", "add", "--scope", opts.scope, "fixora", fixoraPath}
-	args = append(args, serveArgs[0])
-	args = append(args, "--")
-	return append(args, serveArgs[1:]...)
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".codex", "config.toml"), nil
+}
+
+func codexMCPEntryTOML(fixoraPath string, args []string, env map[string]string) (string, error) {
+	encodedArgs := make([]string, len(args))
+	for i, arg := range args {
+		encodedArgs[i] = strconv.Quote(arg)
+	}
+	entry := fmt.Sprintf("[mcp_servers.fixora]\ncommand = %s\nargs = [%s]\n", strconv.Quote(fixoraPath), strings.Join(encodedArgs, ", "))
+	if len(env) > 0 {
+		entry += "[mcp_servers.fixora.env]\n"
+		for _, name := range sortedEnvironmentNames(env) {
+			entry += fmt.Sprintf("%s = %s\n", name, strconv.Quote(env[name]))
+		}
+	}
+	return entry, nil
+}
+
+// mcpSetupEnvironment passes local credential selectors and executable paths
+// through to GUI-launched MCP hosts. It intentionally never copies short-lived
+// AWS access keys or other credential values into a host configuration.
+func mcpSetupEnvironment(opts mcpSetupOptions) map[string]string {
+	env := map[string]string{}
+	for _, name := range []string{
+		"PATH", "KUBECONFIG", "AZURE_CONFIG_DIR", "CLOUDSDK_CONFIG",
+		"AWS_PROFILE", "AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE",
+		"AWS_REGION", "AWS_DEFAULT_REGION", "AWS_SDK_LOAD_CONFIG",
+	} {
+		if value := strings.TrimSpace(os.Getenv(name)); value != "" {
+			env[name] = value
+		}
+	}
+	if opts.awsProfile != "" {
+		env["AWS_PROFILE"] = opts.awsProfile
+	}
+	if opts.kubeconfig != "" {
+		env["KUBECONFIG"] = opts.kubeconfig
+	}
+	return env
+}
+
+func sortedEnvironmentNames(env map[string]string) []string {
+	names := make([]string, 0, len(env))
+	for name := range env {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+func appendCodexMCPConfig(path, entry string) error {
+	data, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if len(data) > 0 {
+		lines := strings.Split(string(data), "\n")
+		kept := make([]string, 0, len(lines))
+		dropSection := false
+		for _, line := range lines {
+			trimmed := strings.TrimSpace(line)
+			if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
+				dropSection = isCodexFixoraSection(trimmed)
+			}
+			if !dropSection {
+				kept = append(kept, line)
+			}
+		}
+		data = []byte(strings.Join(kept, "\n"))
+	}
+	if len(data) > 0 && data[len(data)-1] != '\n' {
+		data = append(data, '\n')
+	}
+	if len(data) > 0 {
+		data = append(data, '\n')
+	}
+	data = append(data, entry...)
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	mode := os.FileMode(0600)
+	if info, err := os.Stat(path); err == nil {
+		mode = info.Mode().Perm()
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".config-*.toml")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	defer os.Remove(tmpPath)
+	if err := tmp.Chmod(mode); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpPath, path)
+}
+
+func isCodexFixoraSection(header string) bool {
+	header = strings.TrimSpace(header)
+	return header == "[mcp_servers.fixora]" ||
+		header == `[mcp_servers."fixora"]` ||
+		header == `["mcp_servers"."fixora"]` ||
+		strings.HasPrefix(header, "[mcp_servers.fixora.") ||
+		strings.HasPrefix(header, `[mcp_servers."fixora".`) ||
+		strings.HasPrefix(header, `["mcp_servers"."fixora".`)
+}
+
+func antigravityMCPConfigPath(scope string) (string, error) {
+	if scope == "project" {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(cwd, ".agents", "mcp_config.json"), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".gemini", "config", "mcp_config.json"), nil
+}
+
+func antigravityMCPEntry(opts mcpSetupOptions, fixoraPath string) map[string]any {
+	args := []string{"serve", "--mcp"}
+	if opts.context != "" {
+		args = append(args, "--context", opts.context)
+	}
+	if opts.namespace != "" {
+		args = append(args, "--namespace", opts.namespace)
+	}
+	entry := map[string]any{"command": fixoraPath, "args": args}
+	if env := mcpSetupEnvironment(opts); len(env) > 0 {
+		entry["env"] = env
+	}
+	return entry
+}
+
+func writeAntigravityMCPConfig(path string, entry map[string]any) error {
+	config := map[string]any{}
+	data, err := os.ReadFile(path)
+	if err == nil {
+		if err := json.Unmarshal(data, &config); err != nil {
+			return fmt.Errorf("parse existing JSON: %w", err)
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	servers, ok := config["mcpServers"].(map[string]any)
+	if !ok {
+		if _, exists := config["mcpServers"]; exists {
+			return fmt.Errorf("existing mcpServers value must be a JSON object")
+		}
+		servers = map[string]any{}
+		config["mcpServers"] = servers
+	}
+	servers["fixora"] = entry
+
+	data, err = json.MarshalIndent(config, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	mode := os.FileMode(0600)
+	if info, err := os.Stat(path); err == nil {
+		mode = info.Mode().Perm()
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".mcp_config-*.json")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	defer os.Remove(tmpPath)
+	if err := tmp.Chmod(mode); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpPath, path)
 }
 
 func shellCommand(command string, args []string) string {
@@ -162,20 +447,26 @@ func shellQuote(value string) string {
 }
 
 func displayHost(host string) string {
-	if host == "claude-code" {
+	switch host {
+	case "claude-code":
 		return "Claude Code"
+	case "codex":
+		return "Codex"
+	default:
+		return "Antigravity"
 	}
-	return "Gemini CLI"
 }
 
 func printMCPSetupHelp(w io.Writer) {
-	fmt.Fprintln(w, `Usage: kubectl fixora mcp setup <claude-code|gemini-cli> [--scope user|project] [--context NAME] [-n NAMESPACE] [--apply]
+	fmt.Fprintln(w, `Usage: kubectl fixora mcp setup <claude-code|antigravity|codex> [--scope user|project] [--context NAME] [-n NAMESPACE] [--kubeconfig PATH] [--aws-profile PROFILE] [--apply]
 
-Print a host-native command to register Fixora's local MCP server. Setup only
-prints by default; --apply runs the selected CLI and updates its MCP config.
+Print host-native setup instructions for Fixora's local MCP server. Setup only
+prints by default; --apply updates the selected host's MCP configuration.
 The host uses its own sign-in. Fixora never reads its subscription token.
 
 Examples:
-  kubectl fixora mcp setup claude-code
-  kubectl fixora mcp setup gemini-cli --context staging -n payments --apply`)
+  kubectl fixora mcp setup claude-code --kubeconfig ~/.kube/config
+  kubectl fixora mcp setup codex --aws-profile fixora --apply
+  kubectl fixora mcp setup antigravity --context staging -n payments --apply
+  kubectl fixora mcp setup codex --scope user --apply`)
 }

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/fixora/kubectl-fixora/internal/serviceprobe"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -36,6 +37,47 @@ func TestValidateIsolationProbeImageRequiresDigest(t *testing.T) {
 	}
 }
 
+func TestConfiguredProbeImageUsesPinnedDefaultForSourceBuilds(t *testing.T) {
+	oldRelease := releaseProbeImage
+	releaseProbeImage = ""
+	t.Cleanup(func() { releaseProbeImage = oldRelease })
+	t.Setenv("FIXORA_SHADOW_PROBE_IMAGE", "")
+	if got := configuredProbeImage(); got != defaultProbeImage {
+		t.Fatalf("source build probe image = %q, want bundled pinned image %q", got, defaultProbeImage)
+	}
+	if err := validateProbeImage(configuredProbeImage()); err != nil {
+		t.Fatalf("bundled probe image is not digest pinned: %v", err)
+	}
+}
+
+func TestProveNetworkPolicyRejectsMissingOwnershipInputs(t *testing.T) {
+	report, err := proveNetworkPolicy(context.Background(), nil, nil, nil, "", "")
+	if err == nil || report.Status != string(VerificationBlocked) {
+		t.Fatalf("missing inputs should fail closed: report=%#v err=%v", report, err)
+	}
+}
+
+func TestIsolationListenerRequiresOpenTCPPortForReadiness(t *testing.T) {
+	pod := isolationListenerPod("sandbox", "session-123", testIsolationProbeImage)
+	if len(pod.Spec.Containers) != 1 || pod.Spec.Containers[0].ReadinessProbe == nil {
+		t.Fatal("listener must have a readiness probe")
+	}
+	probe := pod.Spec.Containers[0].ReadinessProbe
+	if probe.TCPSocket == nil || probe.TCPSocket.Port.IntValue() != int(serviceprobe.IsolationListenerPort) {
+		t.Fatalf("listener readiness must check port %d: %#v", serviceprobe.IsolationListenerPort, probe)
+	}
+}
+
+func TestIsolationProbeDiagnosticExplainsPositiveTCPFailure(t *testing.T) {
+	logs := `{"nonce":"0123456789abcdef0123456789abcdef","checks":[{"address":"10.0.0.2","port":19090,"success":false,"error":"TCP connection failed"}]}` + "\nverification contract failed\n"
+	if got := isolationProbeDiagnosticFromLogs(logs); got != "TCP connection to the listener failed" {
+		t.Fatalf("unexpected probe diagnostic: %q", got)
+	}
+	if got := isolationProbeDiagnosticFromLogs("verification contract failed\n"); got != "" {
+		t.Fatalf("unstructured output should not be surfaced: %q", got)
+	}
+}
+
 func TestUnsupportedNetworkPolicyResourcesOnlyAllowStandardNamespacedPolicy(t *testing.T) {
 	resources := []*metav1.APIResourceList{
 		{GroupVersion: "networking.k8s.io/v1", APIResources: []metav1.APIResource{{Name: "networkpolicies", Kind: "NetworkPolicy", Namespaced: true}}},
@@ -56,7 +98,7 @@ func TestSandboxDependencyLimitationsDetectOnlyRequiredNamespacedInputs(t *testi
 	}}
 	got := sandboxDependencyLimitations(pod)
 	joined := strings.Join(got, " ")
-	if len(got) != 3 || !strings.Contains(joined, "image pull secret") || !strings.Contains(joined, "optional ConfigMap reference") || !strings.Contains(joined, "ConfigMap volumes") {
+	if len(got) != 1 || !strings.Contains(joined, "image pull secret") {
 		t.Fatalf("sandbox dependency limitations = %#v", got)
 	}
 }
@@ -160,7 +202,7 @@ func isolationFake(enforce bool) (*fake.Clientset, discovery.DiscoveryInterface)
 			blocked := false
 			if enforce {
 				for _, policy := range policies.(*networkingv1.NetworkPolicyList).Items {
-					if pod.Labels[labelSession] != "" && policy.Labels[labelSession] == pod.Labels[labelSession] {
+					if pod.Labels[labelSession] != "" && policy.Labels[labelSession] == pod.Labels[labelSession] && len(policy.Spec.Ingress) == 0 && len(policy.Spec.Egress) == 0 {
 						blocked = true
 						break
 					}

@@ -1,0 +1,92 @@
+# Isolated failure variants for live AI-assisted regression tests.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: fixora-ai-tests
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: custom-readiness
+  namespace: fixora-ai-tests
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: custom-readiness}
+  template:
+    metadata:
+      labels: {app: custom-readiness}
+    spec:
+      containers:
+      - name: http-api
+        image: python:3.9-slim
+        command: [python3, -u, -c]
+        args:
+        - |
+          from http.server import BaseHTTPRequestHandler, HTTPServer
+          class Handler(BaseHTTPRequestHandler):
+              def do_GET(self):
+                  self.send_response(200 if self.path == '/health' else 404)
+                  self.end_headers()
+                  self.wfile.write(b'healthy\n')
+          HTTPServer(('0.0.0.0', 9090), Handler).serve_forever()
+        ports: [{containerPort: 9090}]
+        resources:
+          requests: {cpu: 10m, memory: 32Mi}
+          limits: {memory: 96Mi}
+        readinessProbe:
+          httpGet: {path: /not-ready, port: 9090}
+          periodSeconds: 3
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: runtime-liveness
+  namespace: fixora-ai-tests
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: runtime-liveness}
+  template:
+    metadata:
+      labels: {app: runtime-liveness}
+    spec:
+      containers:
+      - name: http-app
+        image: public.ecr.aws/docker/library/busybox:1.36
+        command: [sh, -c]
+        args: ["mkdir -p /tmp/www; printf 'healthy\n' > /tmp/www/index.html; exec httpd -f -p 9090 -h /tmp/www"]
+        ports: [{containerPort: 9090}]
+        resources:
+          requests: {cpu: 10m, memory: 16Mi}
+          limits: {memory: 32Mi}
+        readinessProbe:
+          httpGet: {path: /, port: 9090}
+          initialDelaySeconds: 30
+          periodSeconds: 2
+        livenessProbe:
+          httpGet: {path: /, port: 9091}
+          initialDelaySeconds: 3
+          periodSeconds: 3
+          failureThreshold: 1
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: unknown-startup
+  namespace: fixora-ai-tests
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: unknown-startup}
+  template:
+    metadata:
+      labels: {app: unknown-startup}
+    spec:
+      containers:
+      - name: app
+        image: public.ecr.aws/docker/library/busybox:1.36
+        command: [sh, -c, "echo 'Initialization failed: required application behavior unspecified'; sleep 2; exit 1"]
+        resources:
+          requests: {cpu: 10m, memory: 16Mi}
+          limits: {memory: 32Mi}

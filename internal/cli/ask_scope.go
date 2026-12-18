@@ -53,6 +53,11 @@ func askScopeSessionError(opts options, session asksession.Session) error {
 func askScopeEvidence(findings []analyzer.Finding, coverage []string) ([]ai.IncidentEvidence, []asksession.EvidenceRef) {
 	ordered := append([]analyzer.Finding(nil), findings...)
 	sort.SliceStable(ordered, func(i, j int) bool {
+		leftNamespaceList := ordered[i].ResourceKind == "NamespaceInventory"
+		rightNamespaceList := ordered[j].ResourceKind == "NamespaceInventory"
+		if leftNamespaceList != rightNamespaceList {
+			return leftNamespaceList
+		}
 		left := askFindingIdentity(ordered[i])
 		right := askFindingIdentity(ordered[j])
 		if left != right {
@@ -142,28 +147,42 @@ func deterministicAskScopeResponse(scope askScopeDescriptor, evidence []ai.Incid
 	return response
 }
 
-func runAskScopeTurn(ctx context.Context, stdout, stderr io.Writer, opts options, clusterID string, store asksession.Store, request string, session *asksession.Session, findings []analyzer.Finding, responder scopeResponder, aiAvailable bool) int {
-	evidence, refs := askScopeEvidence(findings, opts.askCoverage)
+func runAskScopeTurn(ctx context.Context, stdout, stderr io.Writer, opts options, clusterID string, store asksession.Store, request string, session *asksession.Session, findings []analyzer.Finding, responder scopeResponder, aiAvailable bool, runtime askAgentRuntime) int {
 	scope := scopeDescriptor(opts)
 	if session != nil {
 		scope = sessionScopeDescriptor(*session)
 	}
-	if len(evidence) == 0 {
-		report := askReport{Status: "no-evidence", Request: request, Scope: &scope, PreviewOnly: true, NoChangesMade: true, AIAvailable: false, Coverage: append([]string(nil), opts.askCoverage...), Next: "No safe live evidence was collected for this scope; narrow the question or review scan permissions."}
-		if opts.output != "text" {
-			return output.Write(stdout, opts.output, report)
-		}
-		fmt.Fprintf(stdout, "No usable live evidence for %s. No changes made.\n", askScopeLabel(scope))
-		writeAskCoverage(stdout, report.Coverage)
-		fmt.Fprintln(stdout, report.Next)
-		return 0
+	if askIsStandaloneWebResearch(request) {
+		return runAskWebResearchTurn(ctx, stdout, stderr, opts, clusterID, store, request, session, scope, runtime)
 	}
+	coverage := append([]string(nil), opts.askCoverage...)
+	evidence, refs := askScopeEvidence(findings, coverage)
 
 	var prior []ai.PriorIncidentTurn
 	if session != nil {
 		for _, turn := range session.Turns {
 			prior = append(prior, ai.PriorIncidentTurn{Request: turn.Request, AnswerSummary: turn.AnswerSummary, FollowUp: turn.FollowUp})
 		}
+	} else if remembered, err := store.RecentTurns(clusterID, "", 20); err == nil {
+		prior = askPriorTurns(remembered)
+	}
+	var agent askAgentPlanner
+	if candidate, ok := any(responder).(askAgentPlanner); ok {
+		agent = candidate
+	}
+	evidence, refs, toolResults := runAskAgentLoop(ctx, stderr, opts, request, scope, analyzer.Finding{Namespace: scope.Namespace}, prior, evidence, refs, runtime, agent)
+	if len(evidence) == 0 {
+		report := askReport{Status: "no-evidence", Request: request, Scope: &scope, PreviewOnly: true, NoChangesMade: true, AIAvailable: false, Coverage: append([]string(nil), opts.askCoverage...), Next: "No safe live evidence was collected for this scope. Try a supported read-only query or narrow the question."}
+		if opts.output != "text" {
+			return output.Write(stdout, opts.output, report)
+		}
+		fmt.Fprintf(stdout, "No live evidence found for %s. Try naming a workload or namespace.\n", askScopeLabel(scope))
+		if opts.proof {
+			writeAskCoverageDetails(stdout, report.Coverage)
+		} else if len(report.Coverage) > 0 {
+			fmt.Fprintln(stdout, "Some checks were unavailable; results may be incomplete.")
+		}
+		return 0
 	}
 	input := ai.ScopeTurnInput{Request: request, Namespace: scope.Namespace, AllNamespaces: scope.AllNamespaces, PriorTurns: prior, Evidence: evidence, ObservedAt: time.Now().UTC()}
 	response := deterministicAskScopeResponse(scope, evidence)
@@ -194,7 +213,7 @@ func runAskScopeTurn(ctx context.Context, stdout, stderr io.Writer, opts options
 		return 1
 	}
 	session.Scope = &asksession.Scope{AllNamespaces: scope.AllNamespaces, LabelSelector: opts.labelSelector}
-	session.AnalyzerFilters = append([]string(nil), opts.askScopeFilters...)
+	session.AnalyzerFilters = mergeAskFilters(opts.askScopeFilters, nil)
 	session.EvidenceRefs = refs
 	session.OpenQuestion = response.FollowUp
 	session.Summary = truncateIntentSummary(response.Answer, 256)
@@ -210,7 +229,65 @@ func runAskScopeTurn(ctx context.Context, stdout, stderr io.Writer, opts options
 		fmt.Fprintf(stderr, "error saving Ask scope session; prior session contents were preserved: %v\n", err)
 		return 1
 	}
-	return writeAskScopeConversation(stdout, opts, request, *session, scope, response, refs, aiAvailable)
+	return writeAskScopeConversation(stdout, opts, request, *session, scope, response, refs, aiAvailable, namespaceInventoryItems(findings), findings, toolResults)
+}
+
+func runAskWebResearchTurn(ctx context.Context, stdout, stderr io.Writer, opts options, clusterID string, store asksession.Store, request string, session *asksession.Session, scope askScopeDescriptor, runtime askAgentRuntime) int {
+	if runtime.searchWeb == nil || !runtime.webSearchAvailable {
+		fmt.Fprintln(stderr, "error: web research is unavailable for the configured AI provider")
+		return 1
+	}
+	result, err := runtime.searchWeb(ctx, request, analyzer.Finding{Namespace: scope.Namespace}, nil)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: web search failed: %s\n", ai.WebSearchFailureSummary(err))
+		return 1
+	}
+	if session == nil {
+		namespace := scope.Namespace
+		if scope.AllNamespaces || namespace == "" {
+			namespace = "cluster"
+		}
+		session = &asksession.Session{ClusterID: clusterID, Namespace: namespace, Scope: &asksession.Scope{AllNamespaces: scope.AllNamespaces, LabelSelector: opts.labelSelector}, Status: "ScopeInvestigation"}
+	}
+	refs := make([]asksession.EvidenceRef, 0, len(result.Citations))
+	claims := make([]ai.IncidentClaim, 0, len(result.Citations))
+	for index, citation := range result.Citations {
+		id := fmt.Sprintf("web-%02d", index+1)
+		refs = append(refs, asksession.EvidenceRef{ID: id, Resource: citation.Title, Signal: citation.URL, At: time.Now().UTC()})
+		claims = append(claims, ai.IncidentClaim{Text: citation.Title + ": " + citation.URL, EvidenceIDs: []string{id}})
+	}
+	session.Scope = &asksession.Scope{AllNamespaces: scope.AllNamespaces, LabelSelector: opts.labelSelector}
+	session.EvidenceRefs = refs
+	session.OpenQuestion = ""
+	session.Summary = truncateIntentSummary(result.Summary, 256)
+	session.Turns = append(session.Turns, asksession.Turn{Request: request, AnswerSummary: result.Summary, At: time.Now().UTC()})
+	if session.ID == "" {
+		created, createErr := store.Create(*session)
+		if createErr != nil {
+			fmt.Fprintf(stderr, "error creating Ask web research session: %v\n", createErr)
+			return 1
+		}
+		*session = created
+	} else if err := store.Save(*session); err != nil {
+		fmt.Fprintf(stderr, "error saving Ask session; prior session contents were preserved: %v\n", err)
+		return 1
+	}
+	report := askReport{Status: "web-research", Request: request, Scope: &scope, PreviewOnly: true, NoChangesMade: true, SessionID: session.ID, Answer: result.Summary, Observed: claims, EvidenceRefs: refs, AIAvailable: true, Next: fmt.Sprintf("Continue with `kubectl fixora ask --session %s \"<follow-up>\"`.", session.ID)}
+	if len(result.Citations) == 0 {
+		report.Unknowns = []string{"The provider returned no source links for this search."}
+	}
+	if opts.output != "" && opts.output != "text" {
+		return output.Write(stdout, opts.output, report)
+	}
+	writeAskAnswer(stdout, opts, "Fixora · Web research", result.Summary)
+	if len(result.Citations) > 0 {
+		fmt.Fprintln(stdout, "Sources:")
+		for _, citation := range result.Citations {
+			writeAskFormattedText(stdout, "- "+citation.Title+" — "+citation.URL, askColorEnabled(opts))
+		}
+	}
+	fmt.Fprintf(stdout, "Incident session: %s\n", session.ID)
+	return 0
 }
 
 func askScopeLabel(scope askScopeDescriptor) string {
@@ -220,11 +297,100 @@ func askScopeLabel(scope askScopeDescriptor) string {
 	return "namespace " + scope.Namespace
 }
 
-func writeAskScopeConversation(stdout io.Writer, opts options, request string, session asksession.Session, scope askScopeDescriptor, response ai.ScopeTurnResponse, refs []asksession.EvidenceRef, aiAvailable bool) int {
+func namespaceInventoryItems(findings []analyzer.Finding) []string {
+	for _, finding := range findings {
+		if !strings.EqualFold(finding.ResourceKind, "NamespaceInventory") {
+			continue
+		}
+		for _, item := range finding.Evidence {
+			if !strings.EqualFold(item.Label, "Namespace list") {
+				continue
+			}
+			value := strings.TrimSpace(item.Value)
+			_, namespaces, found := strings.Cut(value, ":")
+			if !found {
+				return nil
+			}
+			entries := strings.Split(namespaces, ",")
+			items := make([]string, 0, len(entries))
+			for _, entry := range entries {
+				entry = strings.TrimSpace(entry)
+				if entry == "" || strings.Contains(entry, "additional names omitted") {
+					continue
+				}
+				items = append(items, entry)
+			}
+			return items
+		}
+	}
+	return nil
+}
+
+func askScopeWorkloadTableRows(findings []analyzer.Finding, scope askScopeDescriptor, request string) []analyzer.Finding {
+	text := strings.ToLower(request)
+	wantsHealthList := strings.Contains(text, "unhealthy") || strings.Contains(text, "failing") || strings.Contains(text, "failed") || strings.Contains(text, "not ready") || strings.Contains(text, "crashloop")
+	wantsWorkloads := strings.Contains(text, "workload") || strings.Contains(text, "pod") || strings.Contains(text, "deployment") || strings.Contains(text, "replica")
+	if !wantsHealthList || !wantsWorkloads {
+		return nil
+	}
+	active := make([]analyzer.Finding, 0, len(findings))
+	for _, finding := range findings {
+		if !scope.AllNamespaces && !strings.EqualFold(finding.Namespace, scope.Namespace) {
+			continue
+		}
+		if strings.EqualFold(finding.Status, "Observed") || isHealthyAskFinding(finding.Status) || strings.EqualFold(finding.ResourceKind, "NamespaceInventory") {
+			continue
+		}
+		switch strings.ToLower(finding.ResourceKind) {
+		case "pod", "deployment", "statefulset", "daemonset", "replicaset", "replicationcontroller", "job", "cronjob":
+			active = append(active, finding)
+		}
+	}
+	active = collapseAskResourceFindings(active)
+	sort.SliceStable(active, func(i, j int) bool {
+		if active[i].Namespace != active[j].Namespace {
+			return active[i].Namespace < active[j].Namespace
+		}
+		if active[i].ResourceKind != active[j].ResourceKind {
+			return active[i].ResourceKind < active[j].ResourceKind
+		}
+		return active[i].ResourceName < active[j].ResourceName
+	})
+	return active
+}
+
+func askScopeWorkloadTable(findings []analyzer.Finding, includeNamespace bool) string {
+	var table strings.Builder
+	if includeNamespace {
+		table.WriteString("| Namespace | Workload | Status | Severity | Reason |\n| --- | --- | --- | --- | --- |\n")
+	} else {
+		table.WriteString("| Workload | Status | Severity | Reason |\n| --- | --- | --- | --- |\n")
+	}
+	for _, finding := range findings {
+		workload := finding.ResourceKind + "/" + finding.ResourceName
+		reason := strings.TrimSpace(finding.Summary)
+		if reason == "" {
+			reason = finding.Status
+		}
+		reason = truncateIntentSummary(strings.ReplaceAll(strings.ReplaceAll(reason, "|", "/"), "\n", " "), 140)
+		if includeNamespace {
+			fmt.Fprintf(&table, "| %s | %s | %s | %s | %s |\n", finding.Namespace, workload, finding.Status, finding.Severity, reason)
+		} else {
+			fmt.Fprintf(&table, "| %s | %s | %s | %s |\n", workload, finding.Status, finding.Severity, reason)
+		}
+	}
+	return table.String()
+}
+
+func writeAskScopeConversation(stdout io.Writer, opts options, request string, session asksession.Session, scope askScopeDescriptor, response ai.ScopeTurnResponse, refs []asksession.EvidenceRef, aiAvailable bool, namespaceItems []string, findings []analyzer.Finding, results ...[]ai.IncidentEvidence) int {
+	var toolResults []ai.IncidentEvidence
+	if len(results) > 0 {
+		toolResults = results[0]
+	}
 	report := askReport{
 		Status: "scope-conversation", Request: request, Scope: &scope, PreviewOnly: true, NoChangesMade: true,
 		SessionID: session.ID, Answer: response.Answer, Observed: response.Observed, LikelyCause: response.LikelyCause,
-		Unknowns: response.Unknowns, FollowUp: response.FollowUp, EvidenceRefs: refs, AIAvailable: aiAvailable,
+		Unknowns: response.Unknowns, FollowUp: response.FollowUp, EvidenceRefs: refs, ToolResults: toolResults, AIAvailable: aiAvailable,
 		Coverage: append([]string(nil), opts.askCoverage...), Next: fmt.Sprintf("Continue with `kubectl fixora ask --session %s \"<follow-up>\"`.", session.ID),
 	}
 	if askWantsFix(request) {
@@ -233,40 +399,43 @@ func writeAskScopeConversation(stdout io.Writer, opts options, request string, s
 	if opts.output != "" && opts.output != "text" {
 		return output.Write(stdout, opts.output, report)
 	}
-	fmt.Fprintf(stdout, "Ask scope: %s\n%s\n", askScopeLabel(scope), response.Answer)
-	writeAskCoverage(stdout, report.Coverage)
-	if !aiAvailable {
-		fmt.Fprintln(stdout, "AI unavailable; showing a deterministic summary of collected evidence.")
+	if askWantsNamespaceInventory(request) && len(namespaceItems) > 0 {
+		fmt.Fprintf(stdout, "Fixora · %s\nAvailable namespaces (%d):\n", askScopeLabel(scope), len(namespaceItems))
+		var list strings.Builder
+		for index, item := range namespaceItems {
+			fmt.Fprintf(&list, "%d. %s\n", index+1, item)
+		}
+		writeAskFormattedText(stdout, list.String(), askColorEnabled(opts))
+	} else {
+		writeAskAnswer(stdout, opts, "Fixora · "+askScopeLabel(scope), response.Answer)
+		if rows := askScopeWorkloadTableRows(findings, scope, request); len(rows) > 0 {
+			writeAskFormattedText(stdout, askScopeWorkloadTable(rows, scope.AllNamespaces), askColorEnabled(opts))
+		} else if !opts.proof {
+			writeAskVisibleEvidence(stdout, opts, response.Observed)
+		}
 	}
-	claimLimit, evidenceLimit := 3, 5
 	if opts.proof {
-		claimLimit, evidenceLimit = len(response.Observed), len(refs)
-	}
-	for i, claim := range response.Observed {
-		if i >= claimLimit {
-			fmt.Fprintf(stdout, "%d additional observations; use --proof for details.\n", len(response.Observed)-claimLimit)
-			break
+		writeAskToolResults(stdout, toolResults)
+		writeAskCoverageDetails(stdout, report.Coverage)
+		for _, claim := range response.Observed {
+			fmt.Fprintf(stdout, "Evidence: %s [%s]\n", claim.Text, strings.Join(claim.EvidenceIDs, ", "))
 		}
-		fmt.Fprintf(stdout, "Observed: %s [%s]\n", claim.Text, strings.Join(claim.EvidenceIDs, ", "))
-	}
-	if response.LikelyCause.Text != "" {
-		fmt.Fprintf(stdout, "Likely cause: %s [%s]\n", response.LikelyCause.Text, strings.Join(response.LikelyCause.EvidenceIDs, ", "))
-	}
-	for i, unknown := range response.Unknowns {
-		if !opts.proof && i >= 3 {
-			fmt.Fprintf(stdout, "%d additional unknowns; use --proof for details.\n", len(response.Unknowns)-i)
-			break
+		if response.LikelyCause.Text != "" {
+			fmt.Fprintf(stdout, "Likely cause: %s [%s]\n", response.LikelyCause.Text, strings.Join(response.LikelyCause.EvidenceIDs, ", "))
 		}
-		fmt.Fprintf(stdout, "Unknown: %s\n", unknown)
-	}
-	incidentResponse := ai.IncidentTurnResponse{Observed: response.Observed, LikelyCause: response.LikelyCause}
-	for _, ref := range askEvidenceRefsForDisplay(incidentResponse, refs, evidenceLimit) {
-		fmt.Fprintf(stdout, "Evidence %s: %s · %s · %s\n", ref.ID, ref.Resource, ref.Signal, ref.At.Format(time.RFC3339))
+		for _, unknown := range response.Unknowns {
+			fmt.Fprintf(stdout, "Unknown: %s\n", unknown)
+		}
+		incidentResponse := ai.IncidentTurnResponse{Observed: response.Observed, LikelyCause: response.LikelyCause}
+		for _, ref := range askEvidenceRefsForDisplay(incidentResponse, refs, len(refs)) {
+			fmt.Fprintf(stdout, "Source %s: %s · %s · %s\n", ref.ID, ref.Resource, ref.Signal, ref.At.Format(time.RFC3339))
+		}
+	} else if len(report.Coverage) > 0 && !askWantsNamespaceInventory(request) {
+		fmt.Fprintln(stdout, "Note: Some checks were unavailable; results may be incomplete.")
 	}
 	if response.FollowUp != "" {
-		fmt.Fprintf(stdout, "Follow-up: %s\n", response.FollowUp)
+		fmt.Fprintf(stdout, "\nFollow-up: %s\n", response.FollowUp)
 	}
-	fmt.Fprintln(stdout, report.Next)
-	fmt.Fprintln(stdout, "No changes made.")
+	fmt.Fprintf(stdout, "Incident session: %s\n", session.ID)
 	return 0
 }

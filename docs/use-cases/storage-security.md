@@ -36,7 +36,7 @@ Use the exact service account, verb, and resource when narrowing an RBAC questio
 
 ## Secret references
 
-The `--secret-keys` switch is **Upcoming** on [codex/production-hardening](https://github.com/baka126/fixora-cli/tree/codex/production-hardening); it is not available in v0.8.0.
+The `--secret-keys` switch is available on current `main` but is not in the v0.8.1 release binary. It checks key presence and format without printing Secret values.
 
 **Effect:** When enabled, reads Secret key names and types, live Pods, and Pod templates from Deployments, StatefulSets, DaemonSets, ReplicaSets, ReplicationControllers, Jobs, and CronJobs, plus referenced ServiceAccounts. It checks required `secretKeyRef` keys, Secret and projected-volume item keys, whole-Secret references, and Pod/ServiceAccount image-pull Secret type and required key names. It never reports encoded or decoded Secret values and makes no writes. The `scan` command also reads bounded logs by default; use `--include-logs=false` to skip them.
 

@@ -112,8 +112,7 @@ func PrepareHelmSource(ctx context.Context, req HelmSourceRequest, d HelmSourceD
 		out.Status = "source-already-correct"
 		return out, nil
 	}
-	allowed := map[string]bool{"image": true, "fix-architecture": true, "resources": true, "env": true, "probe": true, "service-routing": true}
-	if !allowed[req.Plan.Strategy] {
+	if !helmSourceRepairStrategy(req.Plan.Strategy) {
 		return out, errors.New("repair family requires source review")
 	}
 	if req.Plan.Strategy == "service-routing" {
@@ -269,6 +268,15 @@ func PrepareHelmSource(ctx context.Context, req HelmSourceRequest, d HelmSourceD
 	}
 	return out, nil
 }
+
+func helmSourceRepairStrategy(strategy string) bool {
+	switch strategy {
+	case "image", "fix-architecture", "resources", "env", "probe", "filesystem", "restore-command", "dynamic", "service-routing":
+		return true
+	default:
+		return false
+	}
+}
 func stableHelmRender(ctx context.Context, r HelmRenderer, in *HelmInputs, edited []byte, scope HelmScopeFunc) (HelmInventory, error) {
 	a, err := r.Render(ctx, in.context, in, edited)
 	if err != nil {
@@ -367,6 +375,9 @@ func mapString(m map[string]any, parent, key string) string {
 }
 func normalizedHelmPodSpec(obj map[string]any) map[string]any {
 	spec := copyHelmObject(helmPodSpec(obj))
+	if securityContext, ok := spec["securityContext"].(map[string]any); ok && len(securityContext) == 0 {
+		delete(spec, "securityContext")
+	}
 	for k, v := range map[string]any{"restartPolicy": "Always", "dnsPolicy": "ClusterFirst", "schedulerName": "default-scheduler", "terminationGracePeriodSeconds": float64(30), "enableServiceLinks": true, "serviceAccountName": "default", "serviceAccount": "default"} {
 		if spec[k] == v {
 			delete(spec, k)
@@ -376,6 +387,13 @@ func normalizedHelmPodSpec(obj map[string]any) map[string]any {
 		cs, _ := spec[section].([]any)
 		for _, raw := range cs {
 			c, _ := raw.(map[string]any)
+			ports, _ := c["ports"].([]any)
+			for _, rawPort := range ports {
+				port, _ := rawPort.(map[string]any)
+				if port["protocol"] == "TCP" {
+					delete(port, "protocol")
+				}
+			}
 			for k, v := range map[string]any{"terminationMessagePath": "/dev/termination-log", "terminationMessagePolicy": "File", "imagePullPolicy": "IfNotPresent"} {
 				if c[k] == v {
 					delete(c, k)

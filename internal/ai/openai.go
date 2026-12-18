@@ -150,7 +150,9 @@ func NewFromEnv() (Client, error) {
 		}
 	}
 	outputMode := OutputModePromptJSON
-	if provider == "openai" || provider == "chatgpt" || provider == "groq" || provider == "localai" || provider == "customrest" || provider == "gemini" || provider == "google" || provider == "googlevertexai" {
+	if provider == "chatgpt" {
+		outputMode = OutputModeJSONSchema
+	} else if provider == "openai" || provider == "groq" || provider == "localai" || provider == "customrest" || provider == "gemini" || provider == "google" || provider == "googlevertexai" {
 		outputMode = OutputModeJSON
 	}
 	if configured := strings.TrimSpace(os.Getenv("FIXORA_AI_OUTPUT_MODE")); configured != "" {
