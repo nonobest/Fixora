@@ -419,6 +419,11 @@ func ensureOwnedNetworkPolicy(ctx context.Context, c *kube.TypedClient, expected
 
 func isolationListenerPod(namespace, session, image string) *corev1.Pod {
 	pod := isolationPod(namespace, "listener", session, image, []string{"--listen"}, []corev1.ContainerPort{{Name: "probe", ContainerPort: serviceprobe.IsolationListenerPort, Protocol: corev1.ProtocolTCP}})
+	// Listener witnesses must remain alive through scheduling and the complete
+	// isolation control sequence. The short deadline used by one-shot probes
+	// can expire while parallel E2E checks are provisioning a policy-enforcing CNI.
+	listenerDeadline := int64(300)
+	pod.Spec.ActiveDeadlineSeconds = &listenerDeadline
 	pod.Spec.Containers[0].ReadinessProbe = &corev1.Probe{
 		ProbeHandler:     corev1.ProbeHandler{TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromInt(int(serviceprobe.IsolationListenerPort))}},
 		PeriodSeconds:    1,

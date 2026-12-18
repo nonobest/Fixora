@@ -108,7 +108,6 @@ func Run(ctx context.Context, c *kube.TypedClient, req Request) (Result, error) 
 		var shadowNS *corev1.Namespace
 		var err error
 		if req.SameNamespace {
-			shadowNSName = req.Namespace
 			shadowNS, err = c.GetNamespace(ctx, req.Namespace)
 			if err != nil {
 				return result, fmt.Errorf("read source namespace for same-namespace shadow: %w", err)

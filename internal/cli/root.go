@@ -1945,6 +1945,7 @@ func runGuidedFix(ctx context.Context, stdout, stderr io.Writer, opts options, k
 			}
 		}
 		termui.UnresolvedFix(stdout, finding, plan, opts.proof || opts.verbose, termui.Options{Wide: true, NoColor: opts.noColor})
+		fmt.Fprintln(stdout, "No production mutation was attempted.")
 		if hint := nextConcreteFixHint(resourceArg, plan); hint != "" {
 			fmt.Fprintf(stdout, "Details: %s\n", hint)
 		}

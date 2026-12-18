@@ -51,7 +51,9 @@ func TestRedactionHoldsAtEgress(t *testing.T) {
 		}
 	}
 	if strings.Contains(stdout+stderr, leakedSecret) {
-		t.Fatal("secret appeared in command output despite --redact")
+		safeStdout := strings.ReplaceAll(stdout, leakedSecret, "[SECRET]")
+		safeStderr := strings.ReplaceAll(stderr, leakedSecret, "[SECRET]")
+		t.Fatalf("secret appeared in command output despite --redact; stdout=%s stderr=%s", safeStdout, safeStderr)
 	}
 
 	// Guard against a vacuous pass. The assertions above hold trivially if the

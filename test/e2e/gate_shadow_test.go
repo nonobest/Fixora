@@ -148,6 +148,6 @@ func TestShadowSameNamespaceResolvesEnvFromConfigMap(t *testing.T) {
 		t.Fatalf("shadow verification errored: %v", err)
 	}
 	if !res.Verified || res.Evidence == nil || len(res.Evidence.ConfigMaps) != 1 || res.Evidence.ConfigMaps[0].SourceStatus != "object-present" {
-		t.Fatalf("live envFrom candidate did not verify with ConfigMap evidence: status=%s verified=%t evidence=%#v blockers=%#v", res.Status, res.Verified, res.Evidence, res.Blockers)
+		t.Fatalf("live envFrom candidate did not verify with ConfigMap evidence: status=%s verified=%t failure=%q module=%#v attempts=%#v evidence=%#v blockers=%#v", res.Status, res.Verified, res.FailureSummary, res.EvidenceModule, res.Attempts, res.Evidence, res.Blockers)
 	}
 }
