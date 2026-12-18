@@ -10,7 +10,8 @@ ROOT = Path(__file__).resolve().parents[1]
 EXPECTED_TOOLS = {
     "analyze", "incidents", "health", "runbook", "plan-fix", "preview-fix",
     "validate-fix", "list-resources", "get-resource", "get-logs", "list-events",
-    "list-filters", "config",
+    "list-filters", "config", "investigate", "dependency-context", "change-context",
+    "mcp-doctor", "compare-public-helm", "verify-repair", "watch-rollout", "list-namespaces",
 }
 
 
@@ -43,10 +44,13 @@ def main() -> int:
         issues.append("root SKILL.md must declare name: fixora")
     if "never" not in skill.lower() or "preview" not in skill.lower() or "verification" not in skill.lower():
         issues.append("/fixora guidance must preserve preview and verification gates")
-    documented = set(re.findall(r"`([a-z][a-z0-9-]*)`", skill.split("The default MCP tool set is:", 1)[-1]))
+    tool_list = skill.split("The default MCP tool set is:", 1)[-1].split(".", 1)[0]
+    documented = set(re.findall(r"`([a-z][a-z0-9-]*)`", tool_list))
 
     sdk = (ROOT / "internal/mcp/sdk.go").read_text(encoding="utf-8")
-    registered = set(re.findall(r'addTool\[[^\]]+\]\(server, s, "([^"]+)"', sdk))
+    default_registry = sdk.split("func (s Server) newSDKServer()", 1)[-1].split("\nfunc addApplyTool", 1)[0]
+    registered = set(re.findall(r'addTool\[[^\]]+\]\(server, s, "([^"]+)"', default_registry))
+    registered.update(re.findall(r'sdk\.AddTool\[[^\]]+\]\(server, &sdk\.Tool\{Name: "([^"]+)"', default_registry))
     if not EXPECTED_TOOLS.issubset(registered):
         issues.append(f"MCP registry is missing expected tools: {sorted(EXPECTED_TOOLS - registered)}")
     if documented != registered:
