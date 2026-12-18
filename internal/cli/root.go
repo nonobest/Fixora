@@ -3701,7 +3701,7 @@ Primary commands:
   mcp setup                    Add Fixora to Claude Code, Antigravity, or Codex
   config view|set|unset|validate|export|reset|path
   cache path|stats|list|purge|clear
-  cache add|get|remove         Configure K8sGPT-style remote cache metadata
+  cache add|get|remove         Configure remote cache metadata
   ai doctor                    Validate AI setup and configuration
   profiles                     Manage AI prompt profiles (interactive or show|set|create)
   memory list|clear            Inspect or clear local scenario memory

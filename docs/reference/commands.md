@@ -67,7 +67,7 @@ The published release is **v0.8.0**. Rows marked **Upcoming** describe the curre
 | `report` / `bundle` | Render Markdown report or local incident archive; reads cluster state and may write a local file. |
 | `auth` / `config` | Set provider credentials or inspect/change local settings. `auth login chatgpt` and `auth logout chatgpt` manage ChatGPT plan sign-in. |
 | `mcp setup` (Upcoming) | Print or apply host-native Fixora MCP setup for Claude Code, Antigravity, or Codex (also used by the ChatGPT desktop app). Subscription credentials remain with the host. |
-| `cache` / `memory` | Manage local cache metadata and scenario memory; `cache add|get|remove` handles K8sGPT-style remote-cache metadata. |
+| `cache` / `memory` | Manage local cache metadata and scenario memory; `cache add|get|remove` manages remote-cache metadata. |
 | `profiles` | List available prompt profiles in v0.8.0. |
 | `cleanup` (Upcoming) | Preview or delete abandoned Fixora shadow run namespaces using run identity and UID guards. |
 | `demo [oom|config|probe]` (Upcoming) | Create one labeled Deployment in a unique namespace, run an eligible proposed repair through isolated shadow verification, then UID-guard delete the namespace. Optional `--ai` allows at most two bounded revisions. Requires confirmation or `--yes`; `--preview` creates nothing. Never delivers or applies a repair to the fixture. |

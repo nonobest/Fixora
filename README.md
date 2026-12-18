@@ -27,7 +27,7 @@ These commands read cluster evidence; incident workflows read bounded container 
 
 ## How Fixora works
 
-Fixora combines deterministic Kubernetes analysis with optional explanations from your configured AI provider. It does not use K8sGPT as its AI runtime. AI can explain evidence and propose a workload-specific change; Fixora still checks the candidate against its repair rules and evidence. When you choose shadow verification, Fixora tests the candidate in an isolated, default-deny namespace and watches startup, readiness, and applicable failure-specific evidence. A verified result is evidence about that isolated run, not a guarantee about every production condition. Delivery remains a separate reviewed step.
+Fixora combines deterministic Kubernetes analysis with optional explanations from your configured AI provider. AI can explain evidence and propose a workload-specific change; Fixora still checks the candidate against its repair rules and evidence. When you choose shadow verification, Fixora tests the candidate in an isolated, default-deny namespace and watches startup, readiness, and applicable failure-specific evidence. A verified result is evidence about that isolated run, not a guarantee about every production condition. Delivery remains a separate reviewed step. The CLI is distributed under the Apache License 2.0. AI providers, cloud resources, and Kubernetes infrastructure may have separate costs.
 
 ```text
 1. Detect the failure and identify the affected workload.
@@ -40,10 +40,6 @@ Fixora combines deterministic Kubernetes analysis with optional explanations fro
 ```
 
 After a verified result and successful delivery, text output includes a concise share line. Preview-only, failed, and inconclusive results do not claim a verified repair.
-
-### How Fixora differs from K8sGPT
-
-Fixora uses its own deterministic analyzers and AI provider adapters; K8sGPT is not embedded as Fixora's analysis engine. Fixora's main workflow is to validate a candidate repair and, when requested, test it in an isolated environment before offering a separate delivery step. AI is optional. The CLI is distributed under the Apache License 2.0; any AI provider, cloud resources, or Kubernetes infrastructure you use may have separate costs.
 
 ## Disposable demo (development branch)
 
